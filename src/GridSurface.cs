@@ -12,7 +12,7 @@ namespace Keycurse
     {
         public AimGrid Grid;
         public Pixel? LessonTarget;
-        public bool Practice, Peek, Pairs, CanRecall;
+        public bool Practice, Peek, Pairs, CanRecall, WaitingForEnter, Dragging;
         public int MonitorNumber, MonitorCount;
 
         private static readonly Brush Mint = ColorBrush(255, 109, 252, 205);
@@ -212,14 +212,14 @@ namespace Keycurse
                 dc.DrawEllipse(null, new Pen(Gold, 2), target, 10, 10);
                 dc.DrawEllipse(Gold, null, target, 5, 5);
             }
-            DrawAim(dc, aim, compactAim);
+            DrawAim(dc, aim, compactAim, Dragging ? Gold : Mint);
         }
 
-        private static void DrawAim(DrawingContext dc, Point aim, bool compact)
+        private static void DrawAim(DrawingContext dc, Point aim, bool compact, Brush color)
         {
-            dc.DrawEllipse(Mint, new Pen(Ink, 1), aim, 1.5, 1.5);
+            dc.DrawEllipse(color, new Pen(Ink, 1), aim, 1.5, 1.5);
             if (compact) return;
-            foreach (Pen pen in new[] { new Pen(Shadow, 4), new Pen(Mint, 2) })
+            foreach (Pen pen in new[] { new Pen(Shadow, 4), new Pen(color, 2) })
             {
                 dc.DrawEllipse(null, pen, aim, 14, 14);
                 for (int sign = -1; sign <= 1; sign += 2)
@@ -245,17 +245,23 @@ namespace Keycurse
         private void DrawHints(DrawingContext dc, Point aim, PairLayout? pairs)
         {
             string stage = Grid.Nudged ? "Fine aim" : pairs.HasValue ? "Type a pair" : Grid.Depth == 0 ? "Pick a cell" : "Refine or finish";
-            var tag = Text(stage, 14, Mint, Face);
-            string head = "Space  Move     Enter  Click";
-            if (Grid.CanRedo) head += "     " + Controls.RedoShortcut + "  Redo";
+            if (Dragging) stage = "Left held";
+            else if (WaitingForEnter) stage = "Click pending";
+            var tag = Text(stage, 14, Dragging ? Gold : Mint, Face);
+            string head = Dragging ? "Enter  Drop" : "Space  Move     Enter  Click     Enter twice  Drag";
+            if (WaitingForEnter) head = "Enter again to drag";
+            else if (Grid.CanRedo) head += "     " + Controls.RedoShortcut + "  Redo";
             else if (CanRecall) head += "     " + Controls.RedoShortcut + "  Last aim";
             string tail = Grid.Depth == 0 && !Grid.Nudged ? (Pairs ? "     G  Single keys" : "     G  Key pairs")
                 : "     " + Controls.UndoShortcut + "  Undo";
             if (MonitorCount > 1) tail += "     Tab  Display " + MonitorNumber + "/" + MonitorCount;
-            tail += "     Hold H  Peek     F1  Help     Esc  Cancel";
-            var keys = Text(head + "     R  Right-click     F  Double-click     Arrows  Nudge" + tail, 14, Soft, Face);
+            string escape = Dragging ? "     Esc  Release here" : "     Esc  Cancel";
+            tail += "     Hold H  Peek     F1  Help" + escape;
+            string actions = Dragging ? "     Grid or mouse  Move" : "     R  Right-click     F  Double-click";
+            var keys = Text(head + actions + "     Arrows  Nudge" + tail, 14, Soft, Face);
             if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(head + tail, 13, Soft, Face);
-            if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(head + "     Esc  Cancel", 12, Soft, Face);
+            if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(head + escape, 12, Soft, Face);
+            if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(Dragging ? "Enter  Drop" : "Enter twice  Drag", 12, Soft, Face);
             double w = keys.Width + tag.Width + 66;
             double x = (ActualWidth - w) / 2;
             bool above = aim.Y > ActualHeight * 0.6;
@@ -265,9 +271,19 @@ namespace Keycurse
                 int edge = above ? 0 : 8;
                 Rect row = MapBox(AimGrid.Cell(AimGrid.Cell(Grid.Area, edge), edge));
                 y = Math.Max(y, row.Top + pairs.Value.Inset + pairs.Value.BadgeSize.Height + 2);
-                if (y + 44 >= row.Bottom) return;
+                if (y + 44 >= row.Bottom)
+                {
+                    // Keep a compact hold indicator below the pair labels on
+                    // small displays, even if the full hint bar won't fit.
+                    if (Dragging && row.Bottom - y >= 22)
+                    {
+                        var held = Text("Left held    Enter to drop", 12, Gold, Face);
+                        Badge(dc, new Rect((ActualWidth - held.Width) / 2 - 9, y, held.Width + 18, 21), held);
+                    }
+                    return;
+                }
             }
-            dc.DrawRoundedRectangle(Ink, new Pen(Soft, 1), new Rect(x, y, w, 44), 12, 12);
+            dc.DrawRoundedRectangle(Ink, new Pen(Dragging ? Gold : Soft, 1), new Rect(x, y, w, 44), 12, 12);
             dc.DrawText(tag, new Point(x + 18, y + (44 - tag.Height) / 2));
             x += 33 + tag.Width;
             dc.DrawLine(new Pen(Soft, 1), new Point(x, y + 14), new Point(x, y + 30));

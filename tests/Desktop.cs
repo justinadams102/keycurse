@@ -15,8 +15,6 @@ namespace Keycurse
     internal static partial class Tests
     {
         [DllImport("user32.dll")]
-        private static extern IntPtr WindowFromPoint(Pixel pt);
-        [DllImport("user32.dll")]
         private static extern bool GetWindowRect(IntPtr hwnd, out Edges bounds);
         [DllImport("user32.dll")]
         private static extern bool PostMessage(IntPtr hwnd, int message, IntPtr key, IntPtr flags);
@@ -36,13 +34,21 @@ namespace Keycurse
             Dispatcher.PushFrame(frame);
         }
 
-        private static void Press(IntPtr hwnd, Key key)
+        private static void Press(IntPtr hwnd, Key key, bool quick = false)
         {
             Check(Native.GetForegroundWindow() == hwnd, "Test window lost focus before " + key);
             var vk = new IntPtr(KeyInterop.VirtualKeyFromKey(key));
             // Address only our own window. Never send keyboard events to other applications.
             Check(PostMessage(hwnd, 0x0100, vk, new IntPtr(1)), "Key down failed");
             Check(PostMessage(hwnd, 0x0101, vk, new IntPtr(unchecked((int)0xC0000001))), "Key up failed");
+            Pump(key == Key.Enter && !quick ? Overlay.DoubleTapMs + 100 : 85);
+        }
+
+        private static void DragKey(IntPtr hwnd, Key key, ModifierKeys modifiers = ModifierKeys.None)
+        {
+            Check(Native.LeftDown, "Left button released before " + key);
+            Check(PostMessage(hwnd, Native.HotKeyMessage, new IntPtr(DragKeys.Id(key, modifiers)), IntPtr.Zero),
+                "Could not deliver drag shortcut");
             Pump(85);
         }
 
@@ -94,12 +100,26 @@ namespace Keycurse
                 }
             };
             int left = 0, right = 0, middle = 0, doubles = 0;
+            int releases = 0, dragged = 0;
+            bool testDrag = false;
+            Pixel dropped = Pixel.Empty;
             target.PreviewMouseDown += delegate(object sender, MouseButtonEventArgs e) {
                 if (e.ChangedButton == MouseButton.Left) ++left;
                 if (e.ChangedButton == MouseButton.Right) ++right;
                 if (e.ChangedButton == MouseButton.Middle) ++middle;
                 if (e.ChangedButton == MouseButton.Left && e.ClickCount == 2) ++doubles;
+                if (testDrag && e.ChangedButton == MouseButton.Left) target.CaptureMouse();
                 e.Handled = true;
+            };
+            target.PreviewMouseMove += delegate(object sender, MouseEventArgs e) {
+                if (target.IsMouseCaptured && e.LeftButton == MouseButtonState.Pressed) ++dragged;
+            };
+            target.PreviewMouseUp += delegate(object sender, MouseButtonEventArgs e) {
+                if (e.ChangedButton != MouseButton.Left) return;
+                ++releases;
+                var point = target.PointToScreen(e.GetPosition(target));
+                dropped = new Pixel((int)Math.Round(point.X), (int)Math.Round(point.Y));
+                target.ReleaseMouseCapture();
             };
             IntPtr receiver = new WindowInteropHelper(target).EnsureHandle();
             string warning = null;
@@ -107,14 +127,26 @@ namespace Keycurse
             // Exercise replay across displays with a simulated destination first.
             bool simulate = true;
             int simulated = 0;
+            bool holding = false, blockMove = false;
             var overlay = new Overlay(msg => warning = msg, (action, pixel) => {
                 if (simulate) { ++simulated; return null; }
+                // A release must always be possible, even after a failed move.
+                if (action == PointerAction.ReleaseLeft)
+                {
+                    Check(holding, "Unmatched button release");
+                    string result = Native.Perform(action, pixel);
+                    if (result == null) holding = false;
+                    return result;
+                }
+                if (blockMove && action == PointerAction.Move) return "Test blocked move";
                 // The live mouse can only be sent to the verified, blank test surface.
-                if (WindowFromPoint(pixel) != receiver || Native.GetForegroundWindow() != receiver ||
+                if (Native.WindowFromPoint(pixel) != receiver || Native.GetForegroundWindow() != receiver ||
                     Math.Abs(pixel.X - center.X) > 20 || Math.Abs(pixel.Y - center.Y) > 20)
                     return "Test stopped because the input target was not our test window.";
                 ++actions;
-                return Native.Perform(action, pixel);
+                string error = Native.Perform(action, pixel);
+                if (action == PointerAction.HoldLeft && error == null) holding = true;
+                return error;
             });
             IntPtr hwnd = new WindowInteropHelper(overlay).Handle;
             bool moved = false;
@@ -135,11 +167,14 @@ namespace Keycurse
                         Pump(100);
                     label.Text = "Keycurse  /  Testing pointer actions";
                     Pump(200);
-                    left = right = middle = doubles = 0;
+                    left = right = middle = doubles = releases = 0;
                 }
                 Check(Native.GetForegroundWindow() == receiver,
                     "Windows did not grant focus to the test window. Run this test from an active terminal.");
-                Check(WindowFromPoint(center) == receiver, "Another window covers the test target.");
+                Check(Native.WindowFromPoint(center) == receiver && !Native.LeftDown, "Test target or mouse unavailable.");
+                // Focusing the test may have involved moving the mouse.
+                Check(Native.GetCursorPos(out saved) && screen.Contains(saved),
+                    "Pointer changed displays before the test started. Run again with the mouse idle.");
                 Action open = delegate {
                     Check(Native.GetForegroundWindow() == receiver, "Focus did not return to the test window");
                     PostMessage(hwnd, Native.HotKeyMessage, new IntPtr(Native.ShortcutId), IntPtr.Zero);
@@ -245,7 +280,7 @@ namespace Keycurse
                 Check(actions == 7 && left == 4 && Native.GetCursorPos(out cursor) && cursor == clicked,
                     "Expected one real click inside the test window");
                 var parked = new Pixel(center.X + 15, center.Y + 12);
-                Check(Native.GetForegroundWindow() == receiver && WindowFromPoint(parked) == receiver &&
+                Check(Native.GetForegroundWindow() == receiver && Native.WindowFromPoint(parked) == receiver &&
                     Native.SetCursorPos(parked.X, parked.Y), "Could not park the pointer inside test window");
                 open();
                 Check(view.Grid.Aim == parked && view.CanRecall, "Fresh grid should start at parked pointer");
@@ -270,14 +305,99 @@ namespace Keycurse
                 Press(hwnd, Key.F1);
                 Check(help && !overlay.IsVisible && actions == 7, "F1 didn't close the overlay safely");
                 Console.WriteLine("PASS  Keyboard shortcut for help");
+
+                open();
+                Press(hwnd, Key.Enter, true);
+                Check(view.WaitingForEnter && actions == 7, "First tap clicked immediately");
+                Press(hwnd, Key.Escape);
+                Pump(Overlay.DoubleTapMs);
+                Check(!overlay.IsVisible && actions == 7 && left == 4 && releases == 4, "Delayed click escaped cancellation");
+                Console.WriteLine("PASS  Escape cancels a pending single click");
+
+                const int busyId = 73;
+                Check(Native.RegisterHotKey(receiver, busyId, (uint)Controls.RedoModifiers, 'Z'),
+                    "Could not reserve a conflicting test shortcut");
+                try
+                {
+                    open();
+                    Press(hwnd, Key.Enter, true);
+                    Press(hwnd, Key.Enter, true);
+                    Pump(Overlay.DoubleTapMs);
+                    Check(warning != null && warning.Contains("shortcut") && !view.Dragging &&
+                        !Native.LeftDown && actions == 7 && left == 4, "Shortcut conflict must abort before mouse down");
+                    warning = null;
+                    Press(hwnd, Key.Escape);
+                }
+                finally { Native.UnregisterHotKey(receiver, busyId); }
+                Console.WriteLine("PASS  Shortcut conflict prevents a drag without a stray press or click");
+
+                testDrag = true;
+                Action startDrag = delegate {
+                    int down = left, up = releases;
+                    open();
+                    Press(hwnd, Key.S);
+                    Press(hwnd, Key.Left);
+                    Press(hwnd, Key.Enter, true);
+                    Check(view.WaitingForEnter && !Native.LeftDown && left == down, "First Enter leaked a press");
+                    Press(hwnd, Key.Enter, true);
+                    Pump(Overlay.DoubleTapMs);
+                    Check(warning == null && holding && Native.LeftDown && view.Dragging && target.IsMouseCaptured &&
+                        Native.GetForegroundWindow() == receiver && left == down + 1 && releases == up,
+                        warning ?? "Double tap didn't deliver one sustained press to the target");
+                    Check(view.Grid.Depth == 0 && !view.CanRecall && view.Grid.Aim == new Pixel(center.X - 1, center.Y),
+                        "Drag must have a fresh grid at the picked point");
+                };
+                startDrag();
+                DragKey(hwnd, Key.S);
+                DragKey(hwnd, Key.Right, ModifierKeys.Shift);
+                var destination = new Pixel(center.X + 10, center.Y);
+                Check(dragged > 0 && Native.GetCursorPos(out cursor) && cursor == destination && target.IsMouseCaptured,
+                    "The destination didn't receive live movement with the button down");
+                DragKey(hwnd, Key.Back);
+                Check(view.Grid.Aim == center, "Drag undo failed");
+                DragKey(hwnd, Key.Z, Controls.RedoModifiers);
+                Check(view.Grid.Aim == destination, "Drag redo failed");
+                DragKey(hwnd, Key.Enter);
+                Check(!overlay.IsVisible && !holding && !Native.LeftDown && !target.IsMouseCaptured &&
+                    left == 5 && releases == 5 && dropped == destination, "Expected one release exactly at the target");
+                Console.WriteLine("PASS  Two Enter taps held left, grid and arrows dragged, one Enter dropped at the target");
+                open();
+                PressHistory(hwnd, true);
+                Check(view.Grid.Aim == destination && view.Grid.Depth == 1 && view.Grid.Nudged &&
+                    !Native.LeftDown && left == 5 && releases == 5, "Recalled a drag instead of just its destination");
+                Press(hwnd, Key.Escape);
+                startDrag();
+                Check(Native.WindowFromPoint(parked) == receiver && Native.SetCursorPos(parked.X, parked.Y),
+                    "Could not move within the test window");
+                Pump(85);
+                Check(view.Grid.Aim == parked && Native.LeftDown, "Drag didn't follow physical pointer movement");
+                DragKey(hwnd, Key.Escape);
+                Check(!holding && !Native.LeftDown && !overlay.IsVisible && releases == 6 && dropped == parked,
+                    "Escape didn't release at the actual pointer");
+                startDrag();
+                blockMove = true;
+                DragKey(hwnd, Key.Right);
+                Check(warning == "Test blocked move" && !holding && !Native.LeftDown && !overlay.IsVisible &&
+                    releases == 7 && dropped == new Pixel(center.X - 1, center.Y), "Failed move didn't release in place");
+                blockMove = false;
+                warning = null;
+                startDrag();
+                overlay.ReleaseShortcut();
+                Pump(85);
+                Check(!holding && !Native.LeftDown && !overlay.IsVisible && releases == 8, "Shutdown left the button down");
+                var keys = new DragKeys(hwnd);
+                Check(keys.Register() == null, "Drag shortcuts were left reserved");
+                keys.Unregister();
+                Console.WriteLine("PASS  Recall is aim only. Mouse movement, Esc, a blocked move and shutdown leave no stuck button");
             }
             finally
             {
-                overlay.Cancel(false);
+                try { overlay.Cancel(false); }
+                finally { if (holding) Native.Perform(PointerAction.ReleaseLeft, Pixel.Empty); }
                 overlay.ReleaseShortcut();
                 overlay.Close();
                 Pixel current;
-                if (moved && Native.GetCursorPos(out current) && WindowFromPoint(current) == receiver)
+                if (moved && Native.GetCursorPos(out current) && Native.WindowFromPoint(current) == receiver)
                     Native.SetCursorPos(saved.X, saved.Y);
                 bool restore = Native.GetForegroundWindow() == receiver;
                 target.Close();

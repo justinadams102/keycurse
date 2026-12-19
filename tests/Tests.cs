@@ -265,6 +265,12 @@ namespace Keycurse
             surface.InvalidateVisual();
             Render(surface, "pairs", 1440, 810);
             surface.CanRecall = false;
+            surface.Dragging = true;
+            surface.InvalidateVisual();
+            Render(surface, "drag", 1440, 810);
+            Render(new GridSurface { Grid = new AimGrid(new Box(0, 0, 960, 540)), Pairs = true, Dragging = true },
+                "compact-drag", 960, 540);
+            surface.Dragging = false;
             surface.Grid.Select(2);
             surface.InvalidateVisual();
             Render(surface, "refine", 1440, 810);

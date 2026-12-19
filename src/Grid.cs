@@ -5,7 +5,7 @@ using System.Windows.Input;
 
 namespace Keycurse
 {
-    internal enum PointerAction { None, Move, Click, RightClick, DoubleClick, MiddleClick }
+    internal enum PointerAction { None, Move, Click, RightClick, DoubleClick, MiddleClick, HoldLeft, ReleaseLeft }
 
     // Rectangles are in physical desktop pixels, including negative monitor origins.
     // Right and bottom edges are exclusive, even at the last pixel of a display.

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Screen = System.Windows.Forms.Screen;
 using Pixel = System.Drawing.Point;
 using Box = System.Drawing.Rectangle;
@@ -13,6 +14,10 @@ namespace Keycurse
 {
     internal sealed class Overlay : Window
     {
+        internal const int DoubleTapMs = 300;
+        private readonly DispatcherTimer clickTimer = new DispatcherTimer();
+        private readonly DispatcherTimer dragTimer = new DispatcherTimer();
+        private readonly DragKeys dragKeys;
         private readonly GridSurface surface = new GridSurface();
         private readonly IntPtr hwnd;
         private readonly Action<string> notify;
@@ -25,6 +30,8 @@ namespace Keycurse
         private string lastDisplay;
         private bool active;
         private Key pending;
+        private bool secondEnter, leftHeld;
+        private IntPtr dragForeground;
         public string Shortcut { get; private set; }
         public event Action Opening;
         public event Action HelpRequested;
@@ -43,6 +50,15 @@ namespace Keycurse
             Cursor = Cursors.None;
             Content = surface;
             hwnd = new WindowInteropHelper(this).EnsureHandle();
+            dragKeys = new DragKeys(hwnd);
+            clickTimer.Interval = TimeSpan.FromMilliseconds(DoubleTapMs);
+            clickTimer.Tick += delegate {
+                StopClick();
+                if (active && !surface.Dragging && Keyboard.Modifiers == ModifierKeys.None &&
+                    Native.GetForegroundWindow() == hwnd) Finish(PointerAction.Click);
+            };
+            dragTimer.Interval = TimeSpan.FromMilliseconds(25);
+            dragTimer.Tick += delegate { CheckDrag(); };
             HwndSource.FromHwnd(hwnd).AddHook(Messages);
             foreach (char letter in "GKJ")
             {
@@ -50,7 +66,7 @@ namespace Keycurse
                 Shortcut = "Ctrl + Alt + " + letter;
                 break;
             }
-            Deactivated += delegate { Cancel(false); };
+            Deactivated += delegate { if (!surface.Dragging) Cancel(false); };
             PreviewMouseDown += delegate(object sender, MouseButtonEventArgs e)
             {
                 e.Handled = true;
@@ -60,10 +76,20 @@ namespace Keycurse
 
         private IntPtr Messages(IntPtr window, int message, IntPtr id, IntPtr data, ref bool handled)
         {
-            if (message == Native.HotKeyMessage && id.ToInt32() == Native.ShortcutId)
+            if (message == Native.HotKeyMessage)
             {
-                handled = true;
-                Toggle();
+                Key key;
+                ModifierKeys modifiers;
+                if (id.ToInt32() == Native.ShortcutId)
+                {
+                    handled = true;
+                    Toggle();
+                }
+                else if (leftHeld && dragKeys.Resolve(id.ToInt32(), out key, out modifiers))
+                {
+                    handled = true;
+                    DragKey(key, modifiers);
+                }
             }
             else if (message == Native.DisplayChangeMessage)
                 Cancel(true);
@@ -113,11 +139,14 @@ namespace Keycurse
             return false;
         }
 
-        // The only system-wide registration is the activation shortcut. All aiming
-        // keys are ordinary window events, scoped to this focused, visible window.
         protected override void OnPreviewKeyDown(KeyEventArgs e)
         {
-            if (!active) return;
+            if (!active || surface.Dragging) return;
+            if (clickTimer.IsEnabled)
+            {
+                secondEnter = e.Key == Key.Enter && !e.IsRepeat && Keyboard.Modifiers == ModifierKeys.None;
+                StopClick();
+            }
             if (e.Key == Key.System) return; // keep Alt+Tab and Alt+F4 available
             e.Handled = true;
             if (e.Key == Key.Escape)
@@ -127,21 +156,6 @@ namespace Keycurse
             }
             if (pending != Key.None) return;
             if (e.Key == Key.F1 && !e.IsRepeat) { pending = Key.F1; return; }
-            if (e.Key == Key.G && Keyboard.Modifiers == ModifierKeys.None && !e.IsRepeat)
-            {
-                surface.Pairs = !surface.Pairs;
-                surface.InvalidateVisual();
-                return;
-            }
-            if (e.Key == Key.H) { surface.Peek = true; surface.InvalidateVisual(); return; }
-            if (e.Key == Key.Tab && !e.IsRepeat && monitors.Length > 1)
-            {
-                surface.CanRecall = false;
-                monitor = (monitor + (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1)
-                    + monitors.Length) % monitors.Length;
-                Position();
-                return;
-            }
             if (Navigate(e.Key, Keyboard.Modifiers, e.IsRepeat)) return;
             if (!e.IsRepeat && Controls.ActionFor(e.Key) != PointerAction.None &&
                 Keyboard.Modifiers == ModifierKeys.None)
@@ -150,7 +164,21 @@ namespace Keycurse
 
         private bool Navigate(Key key, ModifierKeys modifiers, bool repeated)
         {
-            if (!active) return false;
+            if (key == Key.G && modifiers == ModifierKeys.None && !repeated)
+            {
+                surface.Pairs = !surface.Pairs;
+                surface.InvalidateVisual();
+                return true;
+            }
+            if (key == Key.H) { surface.Peek = true; surface.InvalidateVisual(); return true; }
+            if (key == Key.Tab && !repeated && monitors.Length > 1)
+            {
+                surface.CanRecall = false;
+                monitor = (monitor + (modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1)
+                    + monitors.Length) % monitors.Length;
+                Position();
+                return true;
+            }
             if (surface.CanRecall && Controls.IsRedo(key, modifiers) && !repeated)
             {
                 surface.CanRecall = false;
@@ -168,7 +196,7 @@ namespace Keycurse
 
         protected override void OnPreviewKeyUp(KeyEventArgs e)
         {
-            if (!active) return;
+            if (!active || surface.Dragging) return;
             e.Handled = true;
             if (e.Key == Key.H) { surface.Peek = false; surface.InvalidateVisual(); }
             // Finish on release so holding Enter cannot type into the destination.
@@ -181,32 +209,177 @@ namespace Keycurse
                 if (HelpRequested != null) HelpRequested();
                 return;
             }
-            if (Keyboard.Modifiers != ModifierKeys.None || Native.GetForegroundWindow() != hwnd)
+            bool drag = secondEnter;
+            secondEnter = false;
+            Key key = pending;
+            pending = Key.None;
+            if (Keyboard.Modifiers != ModifierKeys.None || Native.GetForegroundWindow() != hwnd) return;
+            if (key == Key.Enter)
             {
-                pending = Key.None;
+                if (drag) BeginDrag();
+                else
+                {
+                    surface.WaitingForEnter = true;
+                    surface.InvalidateVisual();
+                    clickTimer.Start();
+                }
                 return;
             }
-            AimGrid completed = surface.Grid.CopyPath();
-            string display = monitors[monitor].DeviceName;
-            PointerAction action = Controls.ActionFor(pending);
+            Finish(Controls.ActionFor(key));
+        }
+
+        private void StopClick()
+        {
+            clickTimer.Stop();
+            surface.WaitingForEnter = false;
+            surface.InvalidateVisual();
+        }
+
+        private void Finish(PointerAction action)
+        {
             Cancel(true);
-            string error = perform(action, completed.Aim);
+            string error = perform(action, surface.Grid.Aim);
             if (error != null) notify(error);
-            else
+            else RememberAim();
+        }
+
+        private void RememberAim()
+        {
+            lastTurn = surface.Grid.CopyPath();
+            lastDisplay = monitors[monitor].DeviceName;
+        }
+
+        private void BeginDrag()
+        {
+            string error = dragKeys.Register();
+            if (error != null) { notify(error); return; }
+            openingCursor = surface.Grid.Aim;
+            surface.Dragging = true;
+            surface.CanRecall = false;
+            surface.Peek = false;
+            // Keep the grid visible, but give the target the mouse and focus.
+            if (!Native.ClickThrough(hwnd, true) || Native.WindowFromPoint(openingCursor) == hwnd)
             {
-                lastTurn = completed;
-                lastDisplay = display;
+                Cancel(true);
+                notify("Could not pass the drag through the grid.");
+                return;
             }
+            if (previous != IntPtr.Zero) Native.SetForegroundWindow(previous);
+            if (!Position()) return;
+            error = perform(PointerAction.HoldLeft, openingCursor);
+            if (error != null) { Cancel(false); notify(error); return; }
+            leftHeld = true;
+            dragForeground = IntPtr.Zero;
+            dragTimer.Start();
+        }
+
+        private void DragKey(Key key, ModifierKeys modifiers)
+        {
+            if (pending != Key.None) return;
+            if (!UpdateDrag()) return;
+            if (key == Key.Enter || key == Key.Escape || key == Key.F1)
+            {
+                // Keep the temporary shortcuts until key-up so a held Enter
+                // cannot auto-repeat into the application receiving the drop.
+                pending = key;
+                FinishDragKey();
+                return;
+            }
+            Pixel before = surface.Grid.Aim;
+            if (!Navigate(key, modifiers, false) || !leftHeld || before == surface.Grid.Aim) return;
+            string error = perform(PointerAction.Move, surface.Grid.Aim);
+            if (error != null) { Cancel(false); notify(error); }
+        }
+
+        private void CheckDrag()
+        {
+            if (leftHeld && UpdateDrag()) FinishDragKey();
+        }
+
+        private bool UpdateDrag()
+        {
+            Pixel cursor;
+            IntPtr focus = Native.GetForegroundWindow();
+            if (!Native.GetCursorPos(out cursor) ||
+                (dragForeground != IntPtr.Zero && focus != dragForeground))
+            {
+                Cancel(false);
+                return false;
+            }
+            if (!Native.LeftDown)
+            {
+                // A physical release already reached the target.
+                leftHeld = false;
+                Cancel(false);
+                return false;
+            }
+            dragForeground = focus;
+            if (surface.Peek && !DragKeys.IsDown(Key.H))
+            {
+                surface.Peek = false;
+                surface.InvalidateVisual();
+            }
+            // Follow a physical mouse as well. Dropping never snaps it back.
+            if (cursor != surface.Grid.Aim)
+            {
+                if (!surface.Grid.Bounds.Contains(cursor))
+                {
+                    monitor = Array.FindIndex(monitors, s => s.Bounds.Contains(cursor));
+                    if (monitor < 0) { Cancel(false); return false; }
+                    if (!Position(new AimGrid(monitors[monitor].Bounds, cursor))) return false;
+                }
+                else
+                {
+                    surface.Grid.Nudge(cursor.X - surface.Grid.Aim.X, cursor.Y - surface.Grid.Aim.Y);
+                    surface.InvalidateVisual();
+                }
+            }
+            return true;
+        }
+
+        private void FinishDragKey()
+        {
+            if (pending == Key.None || DragKeys.IsDown(pending)) return;
+            Key key = pending;
+            CloseGrid(false, key == Key.Enter);
+            if (key == Key.F1 && HelpRequested != null) HelpRequested();
         }
 
         public void Cancel(bool restore)
         {
+            CloseGrid(restore, false);
+        }
+
+        private void CloseGrid(bool restore, bool saveDrop)
+        {
             if (!active) return;
             active = false;
+            StopClick();
+            secondEnter = false;
             pending = Key.None;
+            dragTimer.Stop();
             restore = restore && Native.GetForegroundWindow() == hwnd;
-            Hide();
-            if (restore && previous != IntPtr.Zero) Native.SetForegroundWindow(previous);
+            try
+            {
+                if (leftHeld)
+                {
+                    leftHeld = false;
+                    string error = perform(PointerAction.ReleaseLeft, surface.Grid.Aim);
+                    if (error != null) notify(error);
+                    else if (saveDrop) RememberAim();
+                }
+            }
+            finally
+            {
+                Hide();
+                if (surface.Dragging)
+                {
+                    dragKeys.Unregister();
+                    Native.ClickThrough(hwnd, false);
+                    surface.Dragging = false;
+                }
+                if (restore && previous != IntPtr.Zero) Native.SetForegroundWindow(previous);
+            }
         }
 
         protected override void OnClosing(CancelEventArgs e)
@@ -221,6 +394,7 @@ namespace Keycurse
 
         public void ReleaseShortcut()
         {
+            Cancel(false);
             if (Shortcut != null) Native.UnregisterHotKey(hwnd, Native.ShortcutId);
         }
     }
