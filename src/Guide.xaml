@@ -1,0 +1,99 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Keycurse" Width="788" SizeToContent="Height" ResizeMode="CanMinimize"
+        WindowStartupLocation="CenterScreen" Background="#111821" Foreground="#F3F7FC"
+        TextOptions.TextFormattingMode="Display" FontFamily="Segoe UI" FontSize="14"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <SolidColorBrush x:Key="Subtle" Color="#B2BFD0"/>
+        <SolidColorBrush x:Key="Accent" Color="#6DFCCD"/>
+        <Style TargetType="Button">
+            <Setter Property="Foreground" Value="{StaticResource Subtle}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Body" CornerRadius="7" Padding="{TemplateBinding Padding}"
+                                Background="{TemplateBinding Background}" BorderThickness="1" BorderBrush="Transparent">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Body" Property="Opacity" Value="0.8"/>
+                                <Setter TargetName="Body" Property="BorderBrush" Value="#64788C"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Body" Property="BorderBrush" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Body" Property="Opacity" Value="0.65"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DrawingBrush x:Key="Dots" Viewport="0,0,18,18" ViewportUnits="Absolute"
+                      Viewbox="0,0,18,18" ViewboxUnits="Absolute" TileMode="Tile">
+            <DrawingBrush.Drawing>
+                <GeometryDrawing Brush="#395066">
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="9,9" RadiusX="0.85" RadiusY="0.85"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+    </Window.Resources>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel Margin="28,22,28,14">
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <Image Name="Mark" Width="36" Height="36" Margin="0,0,11,0" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <TextBlock Text="Keycurse" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button Name="Open" DockPanel.Dock="Right" Foreground="#092D28" Padding="15,10"
+                        Background="{StaticResource Accent}" AutomationProperties.Name="Open desktop grid">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Open desktop grid"/>
+                        <Border BorderBrush="#50092D28" BorderThickness="1,0,0,0" Margin="14,0,0,0" Padding="14,0,0,0">
+                            <TextBlock Name="Hotkey"/>
+                        </Border>
+                    </StackPanel>
+                </Button>
+            </DockPanel>
+            <Border Height="1" Background="#2C394A" Margin="0,21,0,16"/>
+            <DockPanel LastChildFill="False">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Name="Stage" FontWeight="SemiBold" Foreground="{StaticResource Accent}"/>
+                    <TextBlock Text="Practice only. Your pointer stays put." Margin="16,0,0,0" Foreground="{StaticResource Subtle}"/>
+                </StackPanel>
+                <Button Name="Restart" Content="Start over" DockPanel.Dock="Right" Margin="0,0,-9,0"/>
+            </DockPanel>
+            <TextBlock Name="Prompt" FontSize="19" FontWeight="SemiBold" Margin="0,2,0,16" TextWrapping="Wrap"/>
+            <Grid Height="252" ClipToBounds="True">
+                <Grid.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#203548" Offset="0"/>
+                        <GradientStop Color="#152433" Offset="1"/>
+                    </LinearGradientBrush>
+                </Grid.Background>
+                <Border Background="{StaticResource Dots}"/>
+                <Border Name="Preview" Cursor="Hand" Background="Transparent"/>
+            </Grid>
+            <DockPanel Margin="0,18,0,10" LastChildFill="False">
+                <TextBlock FontSize="16" FontWeight="SemiBold" Text="Desktop controls"/>
+                <TextBlock Name="RecallHint" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{StaticResource Subtle}"/>
+            </DockPanel>
+            <UniformGrid Name="Reference" Columns="3" Rows="5" Margin="0,0,-16,0"/>
+            <Border Height="1" Background="#2C394A" Margin="0,14,0,9"/>
+            <DockPanel LastChildFill="False">
+                <TextBlock Text="Close this window to keep Keycurse running in the system tray."
+                           VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource Subtle}"/>
+                <Button Name="Quit" Content="Quit Keycurse" DockPanel.Dock="Right" Margin="0,0,-9,0" FontSize="13"/>
+            </DockPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Window>
