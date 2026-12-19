@@ -7,12 +7,17 @@ using Pixel = System.Drawing.Point;
 
 namespace Keycurse
 {
+    internal enum DragSource { None, Keyboard, Mouse }
+
     // Both the desktop overlay and the isolated lesson use this same drawing surface.
     internal sealed class GridSurface : FrameworkElement
     {
         public AimGrid Grid;
         public Pixel? LessonTarget, HoverPosition;
-        public bool Practice, Peek, Pairs, CanRecall, WaitingForEnter, Dragging;
+        public bool Practice, Peek, Pairs, CanRecall, WaitingForEnter;
+        public DragSource Drag;
+        public bool Dragging { get { return Drag != DragSource.None; } }
+        public string Shortcut;
         public int MonitorNumber, MonitorCount;
 
         private static readonly Brush Mint = ColorBrush(255, 109, 252, 205);
@@ -272,7 +277,9 @@ namespace Keycurse
             else if (WaitingForEnter) stage = "Click pending";
             else if (HoverPosition == Grid.Aim) stage = "Live hover";
             var tag = Text(stage, 14, Dragging ? Gold : Mint, Face);
-            string head = Dragging ? "Enter  Drop" : "Space  Move     Enter  Click     Enter twice  Drag";
+            string drop = Drag == DragSource.Mouse ? "Release mouse to drop" : "Enter  Drop";
+            string head = Dragging ? drop : "Space  Move     Enter  Click     Enter twice  Drag";
+            if (Dragging && Shortcut != null) head += "     " + Shortcut + "  Fresh grid";
             if (!Dragging && HoverPosition == Grid.Aim) head = "Space  Keep     Enter  Click     Enter twice  Drag";
             if (WaitingForEnter) head = "Enter again to drag";
             else if (Grid.CanRedo) head += "     " + Controls.RedoShortcut + "  Redo";
@@ -280,7 +287,8 @@ namespace Keycurse
             string tail = Grid.Depth == 0 && !Grid.Nudged ? (Pairs ? "     G  Single keys" : "     G  Key pairs")
                 : "     " + Controls.UndoShortcut + "  Undo";
             if (MonitorCount > 1) tail += "     Tab  Display " + MonitorNumber + "/" + MonitorCount;
-            string escape = Dragging ? "     Esc  Release here" : "     Esc  Cancel";
+            string escape = Drag == DragSource.Keyboard ? "     Esc  Release here" :
+                Drag == DragSource.Mouse ? "     Esc  Hide grid" : "     Esc  Cancel";
             tail += "     Hold H  Peek     F1  Help" + escape;
             string actions = Dragging ? "     Grid or mouse  Move" : "     R  Right-click     F  Double-click";
             actions += "     Arrows  Nudge";
@@ -298,7 +306,7 @@ namespace Keycurse
             if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(head + tail, 13, Soft, Face);
             if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(head + escape, 12, Soft, Face);
             if (keys.Width + tag.Width + 80 > ActualWidth)
-                keys = Text(Grid.Previewing ? "Second key clears preview" : Dragging ? "Enter  Drop" : "Enter twice  Drag", 12, Soft, Face);
+                keys = Text(Grid.Previewing ? "Second key clears preview" : Dragging ? drop : "Enter twice  Drag", 12, Soft, Face);
             double w = keys.Width + tag.Width + 66;
             double x = (ActualWidth - w) / 2;
             bool above = aim.Y > ActualHeight * 0.6;
@@ -314,7 +322,7 @@ namespace Keycurse
                     // small displays, even if the full hint bar won't fit.
                     if (Dragging && row.Bottom - y >= 22)
                     {
-                        var held = Text("Left held    Enter to drop", 12, Gold, Face);
+                        var held = Text("Left held    " + drop, 12, Gold, Face);
                         Badge(dc, new Rect((ActualWidth - held.Width) / 2 - 9, y, held.Width + 18, 21), held);
                     }
                     return;

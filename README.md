@@ -2,7 +2,9 @@
 
 Keycurse lets you move, click and drag the Windows pointer from your keyboard.
 
-On Windows 10 or 11 with .NET Framework 4.8 or later, use the Windows ZIP shared with you or download it from the [latest release](https://github.com/justinadams102/keycurse/releases/latest). Right-click the ZIP, choose **Extract All**, then open **Keycurse.exe** to practice. The portable build is unsigned. To build your own copy, see [Build and test](#build-and-test).
+**[Download Keycurse for Windows](https://github.com/justinadams102/keycurse/releases/latest/download/Keycurse-Windows.zip)** · [Release notes](https://github.com/justinadams102/keycurse/releases/latest)
+
+On Windows 10 or 11 with .NET Framework 4.8 or later, right-click the ZIP, choose **Extract All**, then open **Keycurse.exe** to practice. The portable build is unsigned. To build your own copy, see [Build and test](#build-and-test).
 
 Press **Ctrl + Alt + G** and release the keys. The mint crosshair starts at your Windows pointer. **Arrow keys** move the actual pointer immediately so you can hover over items while the grid is open. Use **Shift + Arrow** for 10 pixels or **Ctrl + Shift + Arrow** for 100 pixels. Release the modifiers and tap **Space** to keep the position.
 
@@ -20,7 +22,7 @@ Press **Space** to move there without clicking, **Enter** to move and click, or 
 
 An arrow moves the pointer from the current aim, including after you choose a cell. Hold it to repeat. Nudges stop at the edge of the display. **Tab** switches displays. While the grid says **Live hover**, the app underneath receives mouse movement and physical clicks. The practice window still moves only its own crosshair.
 
-**Ctrl+Z** or **Backspace** reverses a run of live nudges. **Ctrl+Shift+Z** puts the pointer back at the adjusted position. Recalling a previous turn on a fresh grid stays aim-only. **Esc** returns the pointer to its starting position unless you moved the mouse yourself. During a drag, Esc releases in place.
+**Ctrl+Z** or **Backspace** reverses a run of live nudges. **Ctrl+Shift+Z** puts the pointer back at the adjusted position. Recalling a previous turn on a fresh grid stays aim-only. **Esc** returns the pointer to its starting position unless you moved the mouse yourself. During a keyboard drag, Esc releases in place.
 
 ## Preview a cell or clear a choice
 
@@ -44,13 +46,16 @@ Double-click **Keycurse.exe**. The practice window simulates both actions locall
 1. Press **Ctrl + Alt + G**. Aim at the item you want to pick up.
 2. **Tap Enter twice quickly**. The gold crosshair and **Left held** indicator mean the left mouse button is down. You can take your hands off Enter.
 3. The full grid reopens at that point. Hold a grid key to preview a destination. The item moves when you release that key. Arrows, **Tab** and your physical mouse still move it immediately.
-4. **Tap Enter once** to release at the current position. Recalling this turn restores only the drop location.
+4. To aim somewhere else, press **Ctrl + Alt + G** again. The full grid returns on the pointer's current display. The pointer stays put and the left button stays down. You can repeat this after any cell choice, nudge or mouse movement.
+5. **Tap Enter once** to release at the current position. Recalling this turn restores only the drop location.
+
+You can also start by holding the left button on your mouse. While holding it, press **Ctrl + Alt + G**, choose the destination with the grid, then release the mouse button to drop. **Esc** hides the grid and leaves the physical button under your control.
 
 For a single click, tap **Enter** once. Keycurse waits 300 ms for a second tap before clicking. **F** still performs a double-click.
 
 During a drag, pressing two grid keys together clears the preview and keeps the left button held. Release both keys and choose a new destination.
 
-**Esc** cancels a pending click. During a drag, **Esc** or the grid shortcut releases the button in place without saving the new aim. The receiving app may still complete the drop. Changes such as drawing or selecting text may already have taken effect.
+**Esc** cancels a pending click. During a drag started with Enter, **Esc** releases the button in place without saving the new aim. The receiving app may still complete the drop. Changes such as drawing or selecting text may already have taken effect.
 
 ## Redo a step or return to the last target
 
@@ -70,7 +75,7 @@ Press **G** when the desktop grid opens to show 81 two-letter labels. If your de
 
 | Key | Effect |
 | --- | --- |
-| Ctrl + Alt + G | Open the grid on the pointer's monitor, or cancel an open grid |
+| Ctrl + Alt + G | Open or cancel the grid. During a drag, bring back the full grid and keep holding |
 | Q W E / A S D / Z X C | Hold to preview, release to select. Overlap two grid keys to clear both choices and keep aiming |
 | G | Switch between single letters and two-letter previews |
 | Arrows | Move the pointer by 1 physical pixel. Hold an arrow to repeat |
@@ -84,7 +89,7 @@ Press **G** when the desktop grid opens to show 81 two-letter labels. If your de
 | Space | Move to the aim or keep the current hover position |
 | Enter / R / F / M | Left click / right click / double click / middle click |
 | Enter twice, then Enter once | Hold the left button, then drop |
-| Esc | Cancel aiming, or release in place during a drag |
+| Esc | Cancel aiming, release a keyboard drag in place, or hide the grid during a physical drag |
 | F1 | Cancel and open practice and shortcuts |
 
 To aim at the center of the display, press **S** as your first choice. Switching to a different display starts at its center. Switching back returns to the original pointer position. On a 3840 × 1600 display, four choices narrow the area to about 47 × 20 pixels. Five choices get you to about 16 × 7 pixels. If the letters move off to the side, their positions still correspond to the same nine cells. An arrow hides the subdivisions for fine aiming. Undo the nudge to show them again.

@@ -34,8 +34,13 @@ Ctrl+Z or Backspace  Undo a step
 Ctrl+Shift+Z         Redo a step
 G                    Show two-key labels
 Tab                  Switch displays
-Esc                  Cancel the grid. During a drag, release in place.
+Esc                  Cancel the grid or release a keyboard drag in place
 F1                   Return to practice and shortcuts
+
+While dragging, press Ctrl+Alt+G again for a fresh grid. The pointer stays
+put and the button stays down. Pick a new destination as often as you like.
+For a drag started with Enter, press Enter once to drop. If you started by
+holding the mouse button yourself, release that button to drop.
 
 To reuse your last aim without clicking, open the grid and press
 Ctrl+Shift+Z before choosing a cell or moving the pointer.

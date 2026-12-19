@@ -377,12 +377,16 @@ namespace Keycurse
             Render(surface, "pair-choices", 1440, 810);
             surface.Grid.ResetKeys();
             surface.CanRecall = false;
-            surface.Dragging = true;
+            surface.Shortcut = "Ctrl+Alt+G";
+            surface.Drag = DragSource.Keyboard;
             surface.InvalidateVisual();
             Render(surface, "drag", 1440, 810);
-            Render(new GridSurface { Grid = new AimGrid(new Box(0, 0, 960, 540)), Pairs = true, Dragging = true },
+            Render(new GridSurface { Grid = new AimGrid(new Box(0, 0, 960, 540)), Pairs = true, Drag = DragSource.Keyboard },
                 "compact-drag", 960, 540);
-            surface.Dragging = false;
+            surface.Drag = DragSource.Mouse;
+            surface.InvalidateVisual();
+            Render(surface, "mouse-drag", 1440, 810);
+            surface.Drag = DragSource.None;
             surface.Grid.Select(2);
             surface.InvalidateVisual();
             Render(surface, "refine", 1440, 810);

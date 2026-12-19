@@ -87,6 +87,7 @@ namespace Keycurse
             Find<Image>("Mark").Source = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(
                 App.TrayIcon.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromEmptyOptions());
             Find<TextBlock>("Hotkey").Text = shortcut ?? "Shortcut busy";
+            Find<System.Windows.Documents.Run>("DragShortcut").Text = shortcut ?? "the grid shortcut";
             Find<Button>("Quit").Click += delegate { quit(); };
             Find<Button>("Restart").Click += delegate { lesson = new Lesson(); Refresh(); preview.Focus(); };
             Find<Button>("Open").Click += delegate { startGrid(); };

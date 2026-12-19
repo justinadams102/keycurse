@@ -221,10 +221,14 @@ namespace Keycurse
                 // Focusing the test may have involved moving the mouse.
                 Check(Native.GetCursorPos(out saved) && screen.Contains(saved),
                     "Pointer changed displays before the test started. Run again with the mouse idle.");
+                Action shortcut = delegate {
+                    Check(PostMessage(hwnd, Native.HotKeyMessage, new IntPtr(Native.ShortcutId), IntPtr.Zero),
+                        "Could not deliver the grid shortcut");
+                    Pump(160);
+                };
                 Action open = delegate {
                     Check(Native.GetForegroundWindow() == receiver, "Focus did not return to the test window");
-                    PostMessage(hwnd, Native.HotKeyMessage, new IntPtr(Native.ShortcutId), IntPtr.Zero);
-                    Pump(160);
+                    shortcut();
                     Check(warning == null && overlay.IsVisible && Native.GetForegroundWindow() == hwnd,
                         warning ?? "Grid did not open");
                 };
@@ -443,6 +447,19 @@ namespace Keycurse
                 Console.WriteLine("PASS  Shortcut conflict prevents a drag without a stray press or click");
 
                 testDrag = true;
+                Action<DragSource> freshGrid = source => {
+                    int down = left, up = releases, before = actions;
+                    Pixel pointer = Pixel.Empty;
+                    Check(holding && Native.LeftDown && target.IsMouseCaptured && Native.GetCursorPos(out pointer),
+                        "Expected a drag before the grid shortcut");
+                    shortcut();
+                    Check(overlay.IsVisible && view.Drag == source && !view.CanRecall &&
+                        Native.GetForegroundWindow() == receiver && target.IsMouseCaptured && Native.LeftDown &&
+                        view.Grid.Depth == 0 && view.Grid.Area == screen && !view.Grid.Nudged && !view.Grid.Previewing &&
+                        !view.Grid.CanRedo && view.Grid.Aim == pointer && Native.GetCursorPos(out cursor) && cursor == pointer &&
+                        actions == before && down == left && up == releases && warning == null,
+                        warning ?? "Shortcut moved, dropped, lost capture or failed to restore a full grid");
+                };
                 Action startDrag = delegate {
                     int down = left, up = releases;
                     open();
@@ -464,7 +481,15 @@ namespace Keycurse
                 Check(view.Grid.Aim == new Pixel(center.X + 100, center.Y) &&
                     Native.GetCursorPos(out cursor) && cursor == view.Grid.Aim && target.IsMouseCaptured,
                     "Ctrl+Shift+Right should drag the pointer 100 px");
-                DragKey(hwnd, Key.Left, ModifierKeys.Control | ModifierKeys.Shift);
+                DragKey(hwnd, Key.G);
+                freshGrid(DragSource.Keyboard);
+                Check(view.Pairs, "Fresh grid lost pair mode");
+                freshGrid(DragSource.Keyboard);
+                DragKey(hwnd, Key.G);
+                DragKey(hwnd, Key.S);
+                Check(view.Grid.Depth == 1 && view.Grid.Aim == center && Native.GetCursorPos(out cursor) &&
+                    cursor == center && target.IsMouseCaptured, "Cell selection after re-aiming failed");
+                Console.WriteLine("PASS  Repeated grid shortcuts kept one button press and capture, then accepted a new cell");
                 DragKey(hwnd, Key.Right, ModifierKeys.Shift);
                 var destination = new Pixel(center.X + 10, center.Y);
                 Check(dragged > 0 && Native.GetCursorPos(out cursor) && cursor == destination && target.IsMouseCaptured,
@@ -487,6 +512,7 @@ namespace Keycurse
                     "Could not move within the test window");
                 Pump(85);
                 Check(view.Grid.Aim == parked && Native.LeftDown, "Drag didn't follow physical pointer movement");
+                freshGrid(DragSource.Keyboard);
                 DragKey(hwnd, Key.Escape);
                 Check(!holding && !Native.LeftDown && !overlay.IsVisible && releases == 6 && dropped == parked,
                     "Escape didn't release at the actual pointer");
@@ -497,10 +523,35 @@ namespace Keycurse
                     releases == 7 && dropped == new Pixel(center.X - 1, center.Y), "Failed move didn't release in place");
                 blockMove = false;
                 warning = null;
+
+                // Start a separate press in the test target, outside Keycurse.
+                // Only the test should generate its matching mouse-up.
+                Check(Native.GetForegroundWindow() == receiver && Native.WindowFromPoint(parked) == receiver &&
+                    !Native.LeftDown && Native.Perform(PointerAction.HoldLeft, parked) == null,
+                    "Failed to start an independent drag on the test surface");
+                holding = true;
+                Pump(100);
+                freshGrid(DragSource.Mouse);
+                DragKey(hwnd, Key.S);
+                DragKey(hwnd, Key.Right, ModifierKeys.Shift);
+                Check(view.Grid.Aim == destination && Native.GetCursorPos(out cursor) && cursor == destination,
+                    "A drag started outside Keycurse didn't receive the target");
+                freshGrid(DragSource.Mouse);
+                DragKey(hwnd, Key.Escape);
+                Check(!overlay.IsVisible && Native.LeftDown && holding && target.IsMouseCaptured && releases == 7,
+                    "Hiding the grid released a button Keycurse didn't press");
+                freshGrid(DragSource.Mouse);
+                Check(Native.Perform(PointerAction.ReleaseLeft, destination) == null, "Independent release failed");
+                holding = false;
+                Pump(100);
+                Check(!overlay.IsVisible && !Native.LeftDown && !target.IsMouseCaptured &&
+                    releases == 8 && left == 8 && dropped == destination, "External release wasn't respected");
+                Console.WriteLine("PASS  Joined an existing mouse drag, re-aimed and hid the grid without a second press or release");
+
                 startDrag();
                 overlay.ReleaseShortcut();
                 Pump(85);
-                Check(!holding && !Native.LeftDown && !overlay.IsVisible && releases == 8, "Shutdown left the button down");
+                Check(!holding && !Native.LeftDown && !overlay.IsVisible && releases == 9, "Shutdown left the button down");
                 var keys = new DragKeys(hwnd);
                 Check(keys.Register() == null, "Drag shortcuts were left reserved");
                 keys.Unregister();
