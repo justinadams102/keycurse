@@ -164,8 +164,7 @@ namespace Keycurse
             Check(grid.Area == AimGrid.Cell(bounds, 6), "Bare Z should still choose bottom left");
             grid.Undo();
             Check(grid.Aim == start && !grid.Nudged, "Undo cell should restore the initial aim");
-            Check(!Controls.Navigate(grid, Key.Y, ModifierKeys.None, false) &&
-                !Controls.Navigate(grid, Key.Back, ModifierKeys.None, false), "Remove old history keys");
+            Check(!Controls.Navigate(grid, Key.Y, ModifierKeys.None, false), "Y should not redo");
             grid.Select(4);
             Check(grid.Aim == AimGrid.Center(bounds), "S should still pick the center");
             var edge = new AimGrid(bounds, bounds.Location);
@@ -174,6 +173,37 @@ namespace Keycurse
             var other = new AimGrid(new Box(0, 0, 3840, 1600), start);
             Check(other.Aim == AimGrid.Center(other.Bounds), "Tab to another display should choose its center");
             Console.WriteLine("PASS  Start at current pointer, fine aim, reset, screen edges and plain Z");
+        }
+
+        private static void TestUndoShortcuts()
+        {
+            const ModifierKeys ctrl = ModifierKeys.Control;
+            const ModifierKeys redo = ctrl | ModifierKeys.Shift;
+            var grid = new AimGrid(new Box(0, 0, 3840, 1600), new Pixel(50, 200));
+            Controls.Navigate(grid, Key.E, ModifierKeys.None, false);
+            Box first = grid.Area;
+            Controls.Navigate(grid, Key.A, ModifierKeys.None, false);
+            Box second = grid.Area;
+            Controls.Navigate(grid, Key.Right, ModifierKeys.Shift, false);
+            Pixel aim = grid.Aim;
+            Controls.Navigate(grid, Key.Back, ModifierKeys.None, false);
+            Controls.Navigate(grid, Key.Back, ModifierKeys.None, true);
+            Check(grid.Area == second && !grid.Nudged, "Backspace should undo just the nudge");
+            Controls.Navigate(grid, Key.Z, ctrl, false);
+            Controls.Navigate(grid, Key.Z, ctrl, true);
+            Check(grid.Area == first, "Ctrl+Z should undo just one cell");
+            Controls.Navigate(grid, Key.Z, redo, false);
+            Check(grid.Area == second && !grid.Nudged, "Ctrl+Shift+Z should redo the cell");
+            Controls.Navigate(grid, Key.Z, redo, false);
+            Check(grid.Aim == aim && !grid.CanRedo, "Ctrl+Shift+Z should redo the nudge");
+            Controls.Navigate(grid, Key.Z, ctrl, false);
+            Controls.Navigate(grid, Key.Back, ModifierKeys.None, false);
+            Check(grid.Area == first, "Backspace and Ctrl+Z should share history");
+            Check(!Controls.Navigate(grid, Key.Back, ctrl, false) && grid.Area == first,
+                "Modified Backspace should not undo another step");
+            Controls.Navigate(grid, Key.Z, ModifierKeys.None, false);
+            Check(!grid.CanRedo && grid.Area == AimGrid.Cell(first, 6), "Plain Z must start a new branch");
+            Console.WriteLine("PASS  Ctrl+Z, Backspace and Ctrl+Shift+Z share one history, one action per press");
         }
 
         private static void Render(FrameworkElement view, string name, int width, int height)
@@ -258,6 +288,7 @@ namespace Keycurse
                     TestKeys();
                     TestRedo();
                     TestOpeningCursor();
+                    TestUndoShortcuts();
                     TestPairLabels(new Box(0, 0, 3840, 1600), 2, 1);
                     TestPairLabels(new Box(-1080, 0, 1080, 1920), 1, 1);
                     TestPairLabels(new Box(0, 0, 1440, 810), 1, 1);

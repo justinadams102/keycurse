@@ -119,7 +119,7 @@ namespace Keycurse
     {
         public const ModifierKeys UndoModifiers = ModifierKeys.Control;
         public const ModifierKeys RedoModifiers = ModifierKeys.Control | ModifierKeys.Shift;
-        public const string UndoShortcut = "Ctrl+Z";
+        public const string UndoShortcut = "Ctrl+Z or Backspace";
         public const string RedoShortcut = "Ctrl+Shift+Z";
 
         public static bool IsRedo(Key key, ModifierKeys modifiers)
@@ -155,7 +155,8 @@ namespace Keycurse
         public static bool Navigate(AimGrid grid, Key key, ModifierKeys modifiers, bool repeated)
         {
             // Resolve history shortcuts before treating Z as a cell choice.
-            if (key == Key.Z && modifiers == UndoModifiers)
+            if ((key == Key.Z && modifiers == UndoModifiers) ||
+                (key == Key.Back && modifiers == ModifierKeys.None))
             {
                 if (!repeated) grid.Undo();
                 return true;

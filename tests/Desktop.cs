@@ -20,6 +20,10 @@ namespace Keycurse
         private static extern bool GetWindowRect(IntPtr hwnd, out Edges bounds);
         [DllImport("user32.dll")]
         private static extern bool PostMessage(IntPtr hwnd, int message, IntPtr key, IntPtr flags);
+        [DllImport("user32.dll")]
+        private static extern bool GetKeyboardState([Out] byte[] state);
+        [DllImport("user32.dll")]
+        private static extern bool SetKeyboardState(byte[] state);
         [StructLayout(LayoutKind.Sequential)]
         private struct Edges { public int Left, Top, Right, Bottom; }
 
@@ -40,6 +44,28 @@ namespace Keycurse
             Check(PostMessage(hwnd, 0x0100, vk, new IntPtr(1)), "Key down failed");
             Check(PostMessage(hwnd, 0x0101, vk, new IntPtr(unchecked((int)0xC0000001))), "Key up failed");
             Pump(85);
+        }
+
+        private static void PressHistory(IntPtr hwnd, bool redo)
+        {
+            // WPF looks up modifiers on the calling UI thread. Supply them only
+            // to this test thread and let the real PreviewKeyDown handle Z.
+            var saved = new byte[256];
+            Check(GetKeyboardState(saved), "Cannot save the test thread's keyboard state");
+            var local = (byte[])saved.Clone();
+            local[0x11] = local[KeyInterop.VirtualKeyFromKey(Key.LeftCtrl)] = 0x80;
+            if (redo) local[0x10] = local[KeyInterop.VirtualKeyFromKey(Key.LeftShift)] = 0x80;
+            try
+            {
+                Check(SetKeyboardState(local), "Cannot set test modifiers");
+                var expected = redo ? ModifierKeys.Control | ModifierKeys.Shift : ModifierKeys.Control;
+                Check(Keyboard.Modifiers == expected, "Unexpected keyboard modifiers");
+                Press(hwnd, Key.Z);
+            }
+            finally
+            {
+                Check(SetKeyboardState(saved), "Cannot restore test modifiers");
+            }
         }
 
         private static void CheckBounds(IntPtr hwnd, Box expected)
@@ -121,12 +147,6 @@ namespace Keycurse
                     Check(warning == null && overlay.IsVisible && Native.GetForegroundWindow() == hwnd,
                         warning ?? "Grid did not open");
                 };
-                // Provide modifiers to the window handler directly. Posting WM_KEYDOWN
-                // to the test window does not change Windows' global modifier state.
-                Action<ModifierKeys> history = modifiers => {
-                    Check(overlay.Navigate(Key.Z, modifiers, false), "History shortcut wasn't handled");
-                    Pump(85);
-                };
                 open();
                 var view = (GridSurface)overlay.Content;
                 Check(view.Grid.Aim == saved && !view.Grid.Nudged, "Initial crosshair not on pointer");
@@ -140,7 +160,7 @@ namespace Keycurse
                 Press(hwnd, Key.G);
                 Check(view.Pairs, "Pair mode didn't turn on");
                 Check(view.Grid.Aim == saved && view.MeasurePairs().HasValue, "Tab back should keep the cursor and labels");
-                history(Controls.RedoModifiers);
+                PressHistory(hwnd, true);
                 Check(!view.CanRecall && view.Grid.Depth == 0 && simulated == 0, "First turn has no history");
                 Press(hwnd, Key.E);
                 Press(hwnd, Key.A);
@@ -163,23 +183,25 @@ namespace Keycurse
                 Check(!overlay.IsVisible && simulated == 1, "Failed to complete the simulated turn");
                 open();
                 Check(view.CanRecall, "Previous turn missing on activation");
-                history(Controls.RedoModifiers);
+                PressHistory(hwnd, true);
                 CheckBounds(hwnd, savedBounds);
                 Check(overlay.IsVisible && view.Grid.Area == savedArea && view.Grid.Aim == savedAim &&
-                    view.Grid.Depth == 2 && simulated == 1, "Replay lost the path or sent a click");
-                history(Controls.UndoModifiers);
-                history(Controls.UndoModifiers);
+                    view.Grid.Depth == 2 && simulated == 1 && Native.GetCursorPos(out cursor) && cursor == saved,
+                    "Replay lost the path, moved the pointer or sent a click");
+                PressHistory(hwnd, false);
+                Check(view.Grid.Area == savedArea && !view.Grid.Nudged, "Ctrl+Z failed to undo the nudge");
+                Press(hwnd, Key.Back);
                 Check(view.Grid.Depth == 1 && view.Grid.CanRedo, "Cannot edit recalled path");
-                history(Controls.RedoModifiers);
+                PressHistory(hwnd, true);
                 Check(view.Grid.Area == savedArea && !view.Grid.Nudged, "Redo must restore only one step");
-                history(Controls.RedoModifiers);
+                PressHistory(hwnd, true);
                 Check(view.Grid.Aim == savedAim, "Redo lost the arrow adjustment");
                 Press(hwnd, Key.Home);
-                history(Controls.RedoModifiers);
+                PressHistory(hwnd, true);
                 Check(view.Grid.Depth == 0 && simulated == 1, "Home must not re-enable last turn recall");
                 Press(hwnd, Key.Escape);
                 open();
-                history(Controls.RedoModifiers);
+                PressHistory(hwnd, true);
                 Check(view.Grid.Aim == savedAim && simulated == 1, "Cancel overwrote the last completed turn");
                 Press(hwnd, Key.Escape);
                 Console.WriteLine("PASS  Replay across displays, cancel, editable history, no repeated clicks");
@@ -211,11 +233,42 @@ namespace Keycurse
                 Check(actions == 6 && left == 3 && right == 1 && middle == 1 && doubles == 1,
                     String.Format("Unexpected mouse counts L {0}, R {1}, M {2}, double {3}", left, right, middle, doubles));
                 Console.WriteLine("PASS  Real left, right, middle and double clicks reached the isolated test window");
+
+                // Record a real click with a nonempty path, then park the pointer
+                // elsewhere in the test window so even an accidental move is visible.
+                open();
+                Press(hwnd, Key.S);
+                Press(hwnd, Key.S);
+                Press(hwnd, Key.Left);
+                Pixel clicked = view.Grid.Aim;
+                Press(hwnd, Key.Enter);
+                Check(actions == 7 && left == 4 && Native.GetCursorPos(out cursor) && cursor == clicked,
+                    "Expected one real click inside the test window");
+                var parked = new Pixel(center.X + 15, center.Y + 12);
+                Check(Native.GetForegroundWindow() == receiver && WindowFromPoint(parked) == receiver &&
+                    Native.SetCursorPos(parked.X, parked.Y), "Could not park the pointer inside test window");
+                open();
+                Check(view.Grid.Aim == parked && view.CanRecall, "Fresh grid should start at parked pointer");
+                PressHistory(hwnd, true);
+                Check(overlay.IsVisible && view.Grid.Depth == 2 && view.Grid.Aim == clicked && view.Grid.Nudged,
+                    "Ctrl+Shift+Z did not restore the clicked target");
+                Press(hwnd, Key.Back);
+                Check(view.Grid.Depth == 2 && !view.Grid.Nudged, "Backspace did not undo the adjustment");
+                PressHistory(hwnd, false);
+                Check(view.Grid.Depth == 1 && view.Grid.CanRedo, "Ctrl+Z did not undo the cell");
+                PressHistory(hwnd, true);
+                PressHistory(hwnd, true);
+                Check(view.Grid.Aim == clicked && view.Grid.Nudged && !view.Grid.CanRedo, "Redo did not restore the aim");
+                Press(hwnd, Key.Escape);
+                Check(Native.GetCursorPos(out cursor) && cursor == parked && actions == 7 &&
+                    left == 4 && right == 1 && middle == 1 && doubles == 1, "Recall changed the pointer or clicked");
+                Console.WriteLine("PASS  Ctrl+Shift+Z restored a real clicked turn, zero extra clicks or moves");
+                Console.WriteLine("PASS  Backspace and Ctrl+Z undid separate steps, Ctrl+Shift+Z redid both");
                 bool help = false;
                 overlay.HelpRequested += delegate { help = true; };
                 open();
                 Press(hwnd, Key.F1);
-                Check(help && !overlay.IsVisible && actions == 6, "F1 didn't close the overlay safely");
+                Check(help && !overlay.IsVisible && actions == 7, "F1 didn't close the overlay safely");
                 Console.WriteLine("PASS  Keyboard shortcut for help");
             }
             finally

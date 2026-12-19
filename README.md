@@ -27,7 +27,7 @@ Double-click **Keycurse.exe**. The practice window simulates both actions locall
 
 ## Redo a step or return to the last target
 
-Press **Ctrl+Z** to undo a cell choice, then **Ctrl+Shift+Z** to redo it. If you undo several steps, redo them one at a time. A run of arrow nudges counts as one adjustment. Choosing a different cell, nudging again or resetting the grid clears the remaining redo steps.
+Press **Ctrl+Z** or **Backspace** to undo a cell choice, then **Ctrl+Shift+Z** to redo it. Both undo keys share the same history. If you undo several steps, redo them one at a time. A run of arrow nudges counts as one adjustment. Choosing a different cell, nudging again or resetting the grid clears the remaining redo steps.
 
 To reuse a completed turn, press **Ctrl + Alt + G**, release the shortcut, then press **Ctrl+Shift+Z** before navigating. Keycurse restores the last monitor, cell choices and fine adjustments. You can still undo or refine them. Press **Space** to move or **Enter** to click. Recalling the path alone leaves your pointer untouched.
 
@@ -48,7 +48,7 @@ Press **G** when the desktop grid opens to show 81 two-letter labels. If your de
 | G | Switch between single letters and two-letter previews |
 | Arrows | Nudge the aim by 1 physical pixel. Hold an arrow to repeat |
 | Shift + arrows | Nudge by 10 pixels. Release Shift before finishing |
-| Ctrl+Z | Undo the nudge or go back one subdivision |
+| Ctrl+Z or Backspace | Undo the nudge or go back one subdivision |
 | Ctrl+Shift+Z | Redo one undone step, or restore the last completed aim on a fresh grid |
 | Home | Start over on this monitor |
 | Tab / Shift + Tab | Start on the next or previous display, ordered left to right |

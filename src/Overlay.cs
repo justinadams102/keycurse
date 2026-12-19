@@ -148,7 +148,7 @@ namespace Keycurse
                 pending = e.Key;
         }
 
-        internal bool Navigate(Key key, ModifierKeys modifiers, bool repeated)
+        private bool Navigate(Key key, ModifierKeys modifiers, bool repeated)
         {
             if (!active) return false;
             if (surface.CanRecall && Controls.IsRedo(key, modifiers) && !repeated)
