@@ -34,13 +34,19 @@ namespace Keycurse
             Dispatcher.PushFrame(frame);
         }
 
-        private static void Press(IntPtr hwnd, Key key, bool quick = false)
+        private static void KeyEvent(IntPtr hwnd, Key key, bool down)
         {
             Check(Native.GetForegroundWindow() == hwnd, "Test window lost focus before " + key);
             var vk = new IntPtr(KeyInterop.VirtualKeyFromKey(key));
             // Address only our own window. Never send keyboard events to other applications.
-            Check(PostMessage(hwnd, 0x0100, vk, new IntPtr(1)), "Key down failed");
-            Check(PostMessage(hwnd, 0x0101, vk, new IntPtr(unchecked((int)0xC0000001))), "Key up failed");
+            int flags = down ? 1 : unchecked((int)0xC0000001);
+            Check(PostMessage(hwnd, down ? 0x0100 : 0x0101, vk, new IntPtr(flags)), "Key event failed");
+        }
+
+        private static void Press(IntPtr hwnd, Key key, bool quick = false)
+        {
+            KeyEvent(hwnd, key, true);
+            KeyEvent(hwnd, key, false);
             Pump(key == Key.Enter && !quick ? Overlay.DoubleTapMs + 100 : 85);
         }
 
@@ -54,19 +60,26 @@ namespace Keycurse
 
         private static void PressHistory(IntPtr hwnd, bool redo)
         {
+            PressModified(hwnd, Key.Z, redo ? Controls.RedoModifiers : Controls.UndoModifiers);
+        }
+
+        private static void PressModified(IntPtr hwnd, Key key, ModifierKeys modifiers)
+        {
             // WPF looks up modifiers on the calling UI thread. Supply them only
-            // to this test thread and let the real PreviewKeyDown handle Z.
+            // to this test thread and let the real PreviewKeyDown handle the key.
             var saved = new byte[256];
             Check(GetKeyboardState(saved), "Cannot save the test thread's keyboard state");
             var local = (byte[])saved.Clone();
-            local[0x11] = local[KeyInterop.VirtualKeyFromKey(Key.LeftCtrl)] = 0x80;
-            if (redo) local[0x10] = local[KeyInterop.VirtualKeyFromKey(Key.LeftShift)] = 0x80;
+            local[KeyInterop.VirtualKeyFromKey(Key.RightCtrl)] = local[KeyInterop.VirtualKeyFromKey(Key.RightShift)] = 0;
+            local[0x11] = local[KeyInterop.VirtualKeyFromKey(Key.LeftCtrl)] =
+                (byte)((modifiers & ModifierKeys.Control) != 0 ? 0x80 : 0);
+            local[0x10] = local[KeyInterop.VirtualKeyFromKey(Key.LeftShift)] =
+                (byte)((modifiers & ModifierKeys.Shift) != 0 ? 0x80 : 0);
             try
             {
                 Check(SetKeyboardState(local), "Cannot set test modifiers");
-                var expected = redo ? ModifierKeys.Control | ModifierKeys.Shift : ModifierKeys.Control;
-                Check(Keyboard.Modifiers == expected, "Unexpected keyboard modifiers");
-                Press(hwnd, Key.Z);
+                Check(Keyboard.Modifiers == modifiers, "Unexpected keyboard modifiers");
+                Press(hwnd, key);
             }
             finally
             {
@@ -83,7 +96,27 @@ namespace Keycurse
             Console.WriteLine("PASS  Physical overlay fits " + actual);
         }
 
-        private static void Desktop()
+        private static Pixel IdlePointer(IntPtr receiver)
+        {
+            Pixel previous = Pixel.Empty;
+            int idleTicks = 0;
+            for (int i = 0; i < 100; i++)
+            {
+                Pump(100);
+                Pixel current;
+                Check(Native.GetCursorPos(out current) && Native.GetForegroundWindow() == receiver,
+                    "The hover test window lost focus.");
+                if (!Native.LeftDown && current == previous && Keyboard.Modifiers == ModifierKeys.None)
+                {
+                    if (++idleTicks == 15) return current;
+                }
+                else idleTicks = 0;
+                previous = current;
+            }
+            throw new Exception("The mouse is busy. No hover test was started.");
+        }
+
+        private static void Desktop(bool hoverOnly)
         {
             Pixel saved;
             Check(Native.GetCursorPos(out saved), "No interactive desktop");
@@ -103,6 +136,9 @@ namespace Keycurse
             int releases = 0, dragged = 0;
             bool testDrag = false;
             Pixel dropped = Pixel.Empty;
+            Pixel? hovered = null;
+            Pixel? expectedHover = null;
+            bool receivedHover = false;
             target.PreviewMouseDown += delegate(object sender, MouseButtonEventArgs e) {
                 if (e.ChangedButton == MouseButton.Left) ++left;
                 if (e.ChangedButton == MouseButton.Right) ++right;
@@ -113,6 +149,9 @@ namespace Keycurse
             };
             target.PreviewMouseMove += delegate(object sender, MouseEventArgs e) {
                 if (target.IsMouseCaptured && e.LeftButton == MouseButtonState.Pressed) ++dragged;
+                var point = target.PointToScreen(e.GetPosition(target));
+                hovered = new Pixel((int)Math.Round(point.X), (int)Math.Round(point.Y));
+                if (expectedHover == hovered) receivedHover = true;
             };
             target.PreviewMouseUp += delegate(object sender, MouseButtonEventArgs e) {
                 if (e.ChangedButton != MouseButton.Left) return;
@@ -128,8 +167,10 @@ namespace Keycurse
             bool simulate = true;
             int simulated = 0;
             bool holding = false, blockMove = false;
+            IntPtr hwnd = IntPtr.Zero;
             var overlay = new Overlay(msg => warning = msg, (action, pixel) => {
                 if (simulate) { ++simulated; return null; }
+                if (hoverOnly && action != PointerAction.Move) return "Unexpected button action in hover test.";
                 // A release must always be possible, even after a failed move.
                 if (action == PointerAction.ReleaseLeft)
                 {
@@ -140,15 +181,20 @@ namespace Keycurse
                 }
                 if (blockMove && action == PointerAction.Move) return "Test blocked move";
                 // The live mouse can only be sent to the verified, blank test surface.
-                if (Native.WindowFromPoint(pixel) != receiver || Native.GetForegroundWindow() != receiver ||
-                    Math.Abs(pixel.X - center.X) > 20 || Math.Abs(pixel.Y - center.Y) > 20)
+                IntPtr focus = Native.GetForegroundWindow();
+                bool liveMove = action == PointerAction.Move && focus == hwnd;
+                if (Native.WindowFromPoint(pixel) != receiver || (focus != receiver && !liveMove) ||
+                    Math.Abs(pixel.X - center.X) > (action == PointerAction.Move ? 120 : 20) ||
+                    Math.Abs(pixel.Y - center.Y) > 20 || (!holding && Native.LeftDown))
                     return "Test stopped because the input target was not our test window.";
+                expectedHover = pixel;
+                receivedHover = false;
                 ++actions;
                 string error = Native.Perform(action, pixel);
                 if (action == PointerAction.HoldLeft && error == null) holding = true;
                 return error;
             });
-            IntPtr hwnd = new WindowInteropHelper(overlay).Handle;
+            hwnd = new WindowInteropHelper(overlay).Handle;
             bool moved = false;
             try
             {
@@ -182,8 +228,49 @@ namespace Keycurse
                     Check(warning == null && overlay.IsVisible && Native.GetForegroundWindow() == hwnd,
                         warning ?? "Grid did not open");
                 };
-                open();
                 var view = (GridSurface)overlay.Content;
+                Action testHover = delegate {
+                    simulate = false;
+                    saved = IdlePointer(receiver);
+                    // Exclude any manual clicks used to focus the test before
+                    // it became idle. Count every button event from here on.
+                    left = right = middle = doubles = releases = 0;
+                    Check(Native.GetForegroundWindow() == receiver && Native.WindowFromPoint(center) == receiver &&
+                        !Native.LeftDown && Native.SetCursorPos(center.X, center.Y), "Cannot start hover test safely");
+                    moved = true;
+                    open();
+                    Action<int> expect = x => {
+                        Pixel actual;
+                        var point = new Pixel(center.X + x, center.Y);
+                        Check(Native.GetCursorPos(out actual), "Pointer unavailable");
+                        Check(warning == null && overlay.IsVisible && Native.GetForegroundWindow() == hwnd &&
+                            view.Grid.Aim == point && actual == point &&
+                            expectedHover == point && receivedHover && target.IsMouseOver && left + middle + right == 0,
+                            warning ?? String.Format("Expected {0}, aim {1}, cursor {2}, last hover {3}, mouse over {4}, target hit {5}, focused {6}, received {7}, buttons {8}",
+                                point, view.Grid.Aim, actual, hovered, target.IsMouseOver,
+                                Native.WindowFromPoint(point) == receiver, Native.GetForegroundWindow() == hwnd,
+                                receivedHover, left + middle + right));
+                    };
+                    PressModified(hwnd, Key.Right, ModifierKeys.None);
+                    expect(1);
+                    PressModified(hwnd, Key.Right, ModifierKeys.Shift);
+                    expect(11);
+                    PressModified(hwnd, Key.Right, ModifierKeys.Control | ModifierKeys.Shift);
+                    expect(111);
+                    Press(hwnd, Key.Back);
+                    expect(0);
+                    PressHistory(hwnd, true);
+                    expect(111);
+                    Press(hwnd, Key.Escape);
+                    Pixel restored;
+                    Check(!overlay.IsVisible && Native.GetCursorPos(out restored) && restored == center &&
+                        actions == 6 && left + middle + right == 0, "Cancel should restore the starting pointer");
+                    Console.WriteLine("PASS  Underlying window received live 1, 10 and 100 px hover, undo and redo before finishing");
+                    Console.WriteLine("PASS  Escape restored the opening pointer with no clicks");
+                    actions = 0;
+                };
+                if (hoverOnly) { testHover(); return; }
+                open();
                 Check(view.Grid.Aim == saved && !view.Grid.Nudged, "Initial crosshair not on pointer");
                 var monitors = Screen.AllScreens.Select(s => s.Bounds).OrderBy(s => s.X).ThenBy(s => s.Y).ToArray();
                 int first = Array.IndexOf(monitors, screen);
@@ -197,6 +284,20 @@ namespace Keycurse
                 Check(view.Grid.Aim == saved && view.MeasurePairs().HasValue, "Tab back should keep the cursor and labels");
                 PressHistory(hwnd, true);
                 Check(!view.CanRecall && view.Grid.Depth == 0 && simulated == 0, "First turn has no history");
+                KeyEvent(hwnd, Key.Q, true);
+                Pump(85);
+                Check(view.Grid.PreviewCell == 0 && view.Grid.Depth == 0 && view.Grid.Aim == saved &&
+                    simulated == 0, "Holding Q should preview only");
+                KeyEvent(hwnd, Key.E, true);
+                Pump(85);
+                Check(overlay.IsVisible && !view.Grid.Previewing && view.Grid.Depth == 0 && simulated == 0 &&
+                    Native.GetForegroundWindow() == hwnd, "Second key must clear both previews and keep focus");
+                KeyEvent(hwnd, Key.Q, false);
+                KeyEvent(hwnd, Key.E, false);
+                Pump(85);
+                Check(overlay.IsVisible && view.Grid.Aim == saved && view.Grid.Depth == 0 &&
+                    !view.CanRecall && !view.Grid.Previewing && simulated == 0, "Key releases changed the turn");
+                Console.WriteLine("PASS  Held Q then pressed E, no selection, pointer actions or grid dismissal");
                 Press(hwnd, Key.E);
                 Press(hwnd, Key.A);
                 Check(view.Grid.Area == AimGrid.Cell(AimGrid.Cell(screen, 2), 3), "EA didn't select the previewed area");
@@ -211,17 +312,25 @@ namespace Keycurse
                 Press(hwnd, Key.E);
                 Press(hwnd, Key.A);
                 Press(hwnd, Key.Left);
+                Check(simulated == 1, "Expected a live nudge before clicking");
                 Box savedBounds = view.Grid.Bounds;
                 Box savedArea = view.Grid.Area;
                 Pixel savedAim = view.Grid.Aim;
                 Press(hwnd, Key.Enter);
-                Check(!overlay.IsVisible && simulated == 1, "Failed to complete the simulated turn");
+                Check(!overlay.IsVisible && simulated == 2, "Failed to complete the simulated turn");
                 open();
                 Check(view.CanRecall, "Previous turn missing on activation");
+                KeyEvent(hwnd, Key.W, true);
+                KeyEvent(hwnd, Key.A, true);
+                KeyEvent(hwnd, Key.A, false);
+                KeyEvent(hwnd, Key.W, false);
+                Pump(85);
+                Check(view.CanRecall && view.Grid.Aim == saved && !view.Grid.Previewing,
+                    "Clearing a preview must preserve recall");
                 PressHistory(hwnd, true);
                 CheckBounds(hwnd, savedBounds);
                 Check(overlay.IsVisible && view.Grid.Area == savedArea && view.Grid.Aim == savedAim &&
-                    view.Grid.Depth == 2 && simulated == 1 && Native.GetCursorPos(out cursor) && cursor == saved,
+                    view.Grid.Depth == 2 && simulated == 2 && Native.GetCursorPos(out cursor) && cursor == saved,
                     "Replay lost the path, moved the pointer or sent a click");
                 PressHistory(hwnd, false);
                 Check(view.Grid.Area == savedArea && !view.Grid.Nudged, "Ctrl+Z failed to undo the nudge");
@@ -233,20 +342,21 @@ namespace Keycurse
                 Check(view.Grid.Aim == savedAim, "Redo lost the arrow adjustment");
                 Press(hwnd, Key.Home);
                 PressHistory(hwnd, true);
-                Check(view.Grid.Depth == 0 && simulated == 1, "Home must not re-enable last turn recall");
+                Check(view.Grid.Depth == 0 && simulated == 2, "Home must not re-enable last turn recall");
                 Press(hwnd, Key.Escape);
                 open();
                 PressHistory(hwnd, true);
-                Check(view.Grid.Aim == savedAim && simulated == 1, "Cancel overwrote the last completed turn");
+                Check(view.Grid.Aim == savedAim && simulated == 2, "Cancel overwrote the last completed turn");
                 Press(hwnd, Key.Escape);
                 Console.WriteLine("PASS  Replay across displays, cancel, editable history, no repeated clicks");
-                simulate = false;
+                testHover();
                 open();
                 Check(view.Pairs, "Pair preference didn't last");
                 Press(hwnd, Key.G);
                 Press(hwnd, Key.S);
                 Press(hwnd, Key.Right);
-                moved = true;
+                Check(Native.GetCursorPos(out cursor) && cursor == view.Grid.Aim && actions == 1,
+                    "Nudging after a cell choice should immediately move to the adjusted aim");
                 Press(hwnd, Key.Space);
                 Check(warning == null && Native.GetCursorPos(out cursor) && cursor.X == center.X + 1 &&
                     cursor.Y == center.Y && actions == 1 && left + right + middle == 0, warning ?? "Move failed");
@@ -277,8 +387,9 @@ namespace Keycurse
                 Press(hwnd, Key.Left);
                 Pixel clicked = view.Grid.Aim;
                 Press(hwnd, Key.Enter);
-                Check(actions == 7 && left == 4 && Native.GetCursorPos(out cursor) && cursor == clicked,
+                Check(actions == 8 && left == 4 && Native.GetCursorPos(out cursor) && cursor == clicked,
                     "Expected one real click inside the test window");
+                int beforeRecall = actions;
                 var parked = new Pixel(center.X + 15, center.Y + 12);
                 Check(Native.GetForegroundWindow() == receiver && Native.WindowFromPoint(parked) == receiver &&
                     Native.SetCursorPos(parked.X, parked.Y), "Could not park the pointer inside test window");
@@ -295,7 +406,7 @@ namespace Keycurse
                 PressHistory(hwnd, true);
                 Check(view.Grid.Aim == clicked && view.Grid.Nudged && !view.Grid.CanRedo, "Redo did not restore the aim");
                 Press(hwnd, Key.Escape);
-                Check(Native.GetCursorPos(out cursor) && cursor == parked && actions == 7 &&
+                Check(Native.GetCursorPos(out cursor) && cursor == parked && actions == beforeRecall &&
                     left == 4 && right == 1 && middle == 1 && doubles == 1, "Recall changed the pointer or clicked");
                 Console.WriteLine("PASS  Ctrl+Shift+Z restored a real clicked turn, zero extra clicks or moves");
                 Console.WriteLine("PASS  Backspace and Ctrl+Z undid separate steps, Ctrl+Shift+Z redid both");
@@ -303,15 +414,15 @@ namespace Keycurse
                 overlay.HelpRequested += delegate { help = true; };
                 open();
                 Press(hwnd, Key.F1);
-                Check(help && !overlay.IsVisible && actions == 7, "F1 didn't close the overlay safely");
+                Check(help && !overlay.IsVisible && actions == beforeRecall, "F1 didn't close the overlay safely");
                 Console.WriteLine("PASS  Keyboard shortcut for help");
 
                 open();
                 Press(hwnd, Key.Enter, true);
-                Check(view.WaitingForEnter && actions == 7, "First tap clicked immediately");
+                Check(view.WaitingForEnter && actions == beforeRecall, "First tap clicked immediately");
                 Press(hwnd, Key.Escape);
                 Pump(Overlay.DoubleTapMs);
-                Check(!overlay.IsVisible && actions == 7 && left == 4 && releases == 4, "Delayed click escaped cancellation");
+                Check(!overlay.IsVisible && actions == beforeRecall && left == 4 && releases == 4, "Delayed click escaped cancellation");
                 Console.WriteLine("PASS  Escape cancels a pending single click");
 
                 const int busyId = 73;
@@ -324,7 +435,7 @@ namespace Keycurse
                     Press(hwnd, Key.Enter, true);
                     Pump(Overlay.DoubleTapMs);
                     Check(warning != null && warning.Contains("shortcut") && !view.Dragging &&
-                        !Native.LeftDown && actions == 7 && left == 4, "Shortcut conflict must abort before mouse down");
+                        !Native.LeftDown && actions == beforeRecall && left == 4, "Shortcut conflict must abort before mouse down");
                     warning = null;
                     Press(hwnd, Key.Escape);
                 }
@@ -349,6 +460,11 @@ namespace Keycurse
                 };
                 startDrag();
                 DragKey(hwnd, Key.S);
+                DragKey(hwnd, Key.Right, ModifierKeys.Control | ModifierKeys.Shift);
+                Check(view.Grid.Aim == new Pixel(center.X + 100, center.Y) &&
+                    Native.GetCursorPos(out cursor) && cursor == view.Grid.Aim && target.IsMouseCaptured,
+                    "Ctrl+Shift+Right should drag the pointer 100 px");
+                DragKey(hwnd, Key.Left, ModifierKeys.Control | ModifierKeys.Shift);
                 DragKey(hwnd, Key.Right, ModifierKeys.Shift);
                 var destination = new Pixel(center.X + 10, center.Y);
                 Check(dragged > 0 && Native.GetCursorPos(out cursor) && cursor == destination && target.IsMouseCaptured,

@@ -38,8 +38,7 @@ namespace Keycurse
                 foreach (Key key in Keys(modifiers))
                 {
                     const uint noRepeat = 0x4000;
-                    bool arrow = key == Key.Left || key == Key.Right || key == Key.Up || key == Key.Down;
-                    uint flags = (uint)modifiers | (arrow ? 0 : noRepeat);
+                    uint flags = (uint)modifiers | (Controls.IsArrow(key) ? 0 : noRepeat);
                     int id = Id(key, modifiers);
                     if (!Native.RegisterHotKey(hwnd, id, flags, (uint)KeyInterop.VirtualKeyFromKey(key)))
                     {
@@ -55,12 +54,15 @@ namespace Keycurse
 
         private static IEnumerable<Key> Keys(ModifierKeys modifiers)
         {
+            if (Controls.NudgeSize(modifiers) != 0)
+            {
+                yield return Key.Left;
+                yield return Key.Right;
+                yield return Key.Up;
+                yield return Key.Down;
+            }
             if ((modifiers & ModifierKeys.Control) != 0) { yield return Key.Z; yield break; }
             yield return Key.Tab;
-            yield return Key.Left;
-            yield return Key.Right;
-            yield return Key.Up;
-            yield return Key.Down;
             if (modifiers == ModifierKeys.Shift) yield break;
             foreach (Key key in new[] { Key.Enter, Key.Escape, Key.Back, Key.Home, Key.G, Key.H,
                 Key.F1, Key.Space, Key.R, Key.F, Key.M })

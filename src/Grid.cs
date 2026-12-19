@@ -7,6 +7,8 @@ namespace Keycurse
 {
     internal enum PointerAction { None, Move, Click, RightClick, DoubleClick, MiddleClick, HoldLeft, ReleaseLeft }
 
+    internal enum Navigation { Ignored, Handled, Preview }
+
     // Rectangles are in physical desktop pixels, including negative monitor origins.
     // Right and bottom edges are exclusive, even at the last pixel of a display.
     internal sealed class AimGrid
@@ -31,6 +33,10 @@ namespace Keycurse
         }
 
         private Step current;
+        private readonly HashSet<Key> heldSelections = new HashSet<Key>();
+        public Key PreviewKey { get; private set; }
+        public bool Previewing { get { return PreviewKey != Key.None; } }
+        public int PreviewCell { get { return Controls.CellIndex(PreviewKey); } }
         private readonly Stack<Step> undone = new Stack<Step>();
         private readonly Point start;
         public readonly Rectangle Bounds;
@@ -53,6 +59,7 @@ namespace Keycurse
 
         public void Reset()
         {
+            ClearPreview();
             undone.Clear();
             current = new Step(null, Bounds, start);
         }
@@ -81,6 +88,7 @@ namespace Keycurse
 
         public void Select(int index)
         {
+            ClearPreview();
             Rectangle next = Cell(Area, index);
             if (next == Area)
             {
@@ -91,8 +99,33 @@ namespace Keycurse
             current = new Step(current, next, Center(next));
         }
 
+        public void ClearPreview() { PreviewKey = Key.None; }
+
+        public void ResetKeys()
+        {
+            heldSelections.Clear();
+            ClearPreview();
+        }
+
+        public void Preview(Key key)
+        {
+            // Two overlapping presses withdraw both choices. Keep each key
+            // disarmed until its release, even across interleaved repeats.
+            if (!heldSelections.Add(key)) return;
+            PreviewKey = Previewing ? Key.None : key;
+        }
+
+        public bool Release(Key key)
+        {
+            heldSelections.Remove(key);
+            if (!Previewing || key != PreviewKey) return false;
+            Select(PreviewCell);
+            return true;
+        }
+
         public void Undo()
         {
+            ClearPreview();
             if (current.Previous == null) return;
             undone.Push(current);
             current = current.Previous;
@@ -100,6 +133,7 @@ namespace Keycurse
 
         public void Redo()
         {
+            ClearPreview();
             if (CanRedo) current = undone.Pop();
         }
 
@@ -127,6 +161,22 @@ namespace Keycurse
             return key == Key.Z && modifiers == RedoModifiers;
         }
 
+        public static bool IsArrow(Key key)
+        {
+            return key == Key.Left || key == Key.Right || key == Key.Up || key == Key.Down;
+        }
+
+        public static int NudgeSize(ModifierKeys modifiers)
+        {
+            switch (modifiers)
+            {
+                case ModifierKeys.None: return 1;
+                case ModifierKeys.Shift: return 10;
+                case ModifierKeys.Control | ModifierKeys.Shift: return 100;
+                default: return 0;
+            }
+        }
+
         public static int CellIndex(Key key)
         {
             if (key >= Key.A && key <= Key.Z)
@@ -152,36 +202,35 @@ namespace Keycurse
             }
         }
 
-        public static bool Navigate(AimGrid grid, Key key, ModifierKeys modifiers, bool repeated)
+        public static Navigation Navigate(AimGrid grid, Key key, ModifierKeys modifiers, bool repeated)
         {
             // Resolve history shortcuts before treating Z as a cell choice.
             if ((key == Key.Z && modifiers == UndoModifiers) ||
                 (key == Key.Back && modifiers == ModifierKeys.None))
             {
                 if (!repeated) grid.Undo();
-                return true;
+                return Navigation.Handled;
             }
             if (IsRedo(key, modifiers))
             {
                 if (!repeated) grid.Redo();
-                return true;
+                return Navigation.Handled;
             }
-            if ((modifiers & ~ModifierKeys.Shift) != 0) return false;
-            int step = modifiers == ModifierKeys.Shift ? 10 : 1;
+            int step = NudgeSize(modifiers);
+            if (step == 0) return Navigation.Ignored;
             switch (key)
             {
-                case Key.Left: grid.Nudge(-step, 0); return true;
-                case Key.Right: grid.Nudge(step, 0); return true;
-                case Key.Up: grid.Nudge(0, -step); return true;
-                case Key.Down: grid.Nudge(0, step); return true;
+                case Key.Left: grid.Nudge(-step, 0); return Navigation.Handled;
+                case Key.Right: grid.Nudge(step, 0); return Navigation.Handled;
+                case Key.Up: grid.Nudge(0, -step); return Navigation.Handled;
+                case Key.Down: grid.Nudge(0, step); return Navigation.Handled;
             }
             // Only arrows should repeat. A held letter must never drill through levels.
-            if (repeated) return false;
-            if (key == Key.Home) { grid.Reset(); return true; }
-            int cell = CellIndex(key);
-            if (cell < 0) return false;
-            grid.Select(cell);
-            return true;
+            if (repeated || (modifiers & ~ModifierKeys.Shift) != 0) return Navigation.Ignored;
+            if (key == Key.Home) { grid.Reset(); return Navigation.Handled; }
+            if (CellIndex(key) < 0) return Navigation.Ignored;
+            grid.Preview(key);
+            return Navigation.Preview;
         }
     }
 }

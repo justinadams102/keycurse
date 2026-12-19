@@ -11,11 +11,12 @@ namespace Keycurse
     internal sealed class GridSurface : FrameworkElement
     {
         public AimGrid Grid;
-        public Pixel? LessonTarget;
+        public Pixel? LessonTarget, HoverPosition;
         public bool Practice, Peek, Pairs, CanRecall, WaitingForEnter, Dragging;
         public int MonitorNumber, MonitorCount;
 
         private static readonly Brush Mint = ColorBrush(255, 109, 252, 205);
+        private static readonly Brush Highlight = ColorBrush(58, 109, 252, 205);
         private static readonly Brush Ink = ColorBrush(244, 13, 22, 33);
         private static readonly Brush Shadow = ColorBrush(155, 4, 10, 18);
         private static readonly Brush Line = ColorBrush(192, 212, 244, 242);
@@ -47,15 +48,31 @@ namespace Keycurse
                 face, size, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
         }
 
-        private static void Badge(DrawingContext dc, Rect box, FormattedText label)
+        private static void Badge(DrawingContext dc, Rect box, FormattedText label, bool selected = false)
         {
-            dc.DrawRoundedRectangle(Ink, new Pen(Line, 1), box, 5, 5);
+            dc.DrawRoundedRectangle(selected ? Mint : Ink, new Pen(selected ? Ink : Line, 1), box, 5, 5);
             dc.DrawText(label, new Point(box.X + (box.Width - label.Width) / 2, box.Y + (box.Height - label.Height) / 2));
         }
 
         private void Keycap(DrawingContext dc, double x, double y, double size, int index)
         {
-            Badge(dc, new Rect(x, y, size, size), Text(AimGrid.Letters[index].ToString(), size * 0.61, Mint, Code));
+            bool held = Grid.PreviewCell == index;
+            Badge(dc, new Rect(x, y, size, size),
+                Text(AimGrid.Letters[index].ToString(), size * 0.61, held ? Ink : Mint, Code), held);
+        }
+
+        private void HighlightPreview(DrawingContext dc)
+        {
+            var cell = MapBox(AimGrid.Cell(Grid.Area, Grid.PreviewCell));
+            dc.DrawRectangle(Highlight, null, cell);
+            if (Math.Min(cell.Width, cell.Height) < 10)
+            {
+                dc.DrawRectangle(null, new Pen(Mint, 1), cell);
+                return;
+            }
+            cell.Inflate(-3, -3);
+            dc.DrawRectangle(null, new Pen(Shadow, 5), cell);
+            dc.DrawRectangle(null, new Pen(Mint, 3), cell);
         }
 
         private Point LabelOrigin(Rect cell, Size size, double inset, Point aim)
@@ -95,7 +112,7 @@ namespace Keycurse
 
         internal PairLayout? MeasurePairs()
         {
-            if (!Pairs || Grid.Nudged || Peek) return null;
+            if (!Pairs || (Grid.Nudged && !Grid.Previewing) || Peek) return null;
 
             // Each key advances the preview by one letter. Check the actual
             // rounded subdivisions in display units, including fractional DPI.
@@ -148,9 +165,10 @@ namespace Keycurse
                         badge.X = cell.Left + (cell.Width - badge.Width) / 2;
                         badge.Y = cell.Top + (cell.Height - badge.Height) / 2;
                     }
-                    var label = Text(keys, layout.FontSize, Mint, Code);
-                    label.SetForegroundBrush(Brushes.White, keys.Length - 1, 1);
-                    Badge(dc, badge, label);
+                    bool held = Grid.PreviewCell == i;
+                    var label = Text(keys, layout.FontSize, held ? Ink : Mint, Code);
+                    if (!held) label.SetForegroundBrush(Brushes.White, keys.Length - 1, 1);
+                    Badge(dc, badge, label, held);
                 }
             }
         }
@@ -166,19 +184,23 @@ namespace Keycurse
             dc.DrawRectangle(ColorBrush(1, 0, 0, 0), null, full);
             if (!Peek)
             {
-                if (Grid.Depth > 0 && !Grid.Nudged)
+                bool choosing = Grid.Previewing;
+                if (choosing && (area.Width < 135 || area.Height < 135)) compactAim = true;
+                bool showGrid = !Grid.Nudged || choosing;
+                if (Grid.Depth > 0 && showGrid)
                     dc.DrawGeometry(Dim, null, new CombinedGeometry(GeometryCombineMode.Exclude,
                         new RectangleGeometry(full), new RectangleGeometry(area)));
 
                 bool showLabels = area.Width >= 165 && area.Height >= 81;
                 PairLayout? pairs = MeasurePairs();
-                if (!Grid.Nudged && area.Width >= 18 && area.Height >= 15 && (!Practice || Grid.Depth < 2))
+                if (choosing) HighlightPreview(dc);
+                if (showGrid && area.Width >= 18 && area.Height >= 15 && (!Practice || Grid.Depth < 2 || choosing))
                 {
                     if (pairs.HasValue)
                     {
                         DrawPairs(dc, pairs.Value, aim);
                         Rect center = MapBox(AimGrid.Cell(AimGrid.Cell(Grid.Area, 4), 4));
-                        compactAim = Grid.Depth > 0 && aim.X - center.Left < pairs.Value.Inset + pairs.Value.BadgeSize.Width + 24 &&
+                        compactAim |= Grid.Depth > 0 && aim.X - center.Left < pairs.Value.Inset + pairs.Value.BadgeSize.Width + 24 &&
                             aim.Y - center.Top < pairs.Value.Inset + pairs.Value.BadgeSize.Height + 24;
                         if (compactAim) dc.DrawRectangle(null, new Pen(Mint, 2), center);
                     }
@@ -200,7 +222,7 @@ namespace Keycurse
                 }
                 if (!Practice)
                 {
-                    if (!showLabels && !Grid.Nudged) DrawKeyMap(dc, area);
+                    if (!showLabels && showGrid) DrawKeyMap(dc, area);
                     DrawHints(dc, aim, pairs);
                 }
             }
@@ -246,9 +268,12 @@ namespace Keycurse
         {
             string stage = Grid.Nudged ? "Fine aim" : pairs.HasValue ? "Type a pair" : Grid.Depth == 0 ? "Pick a cell" : "Refine or finish";
             if (Dragging) stage = "Left held";
+            else if (Grid.Previewing) stage = "Preview";
             else if (WaitingForEnter) stage = "Click pending";
+            else if (HoverPosition == Grid.Aim) stage = "Live hover";
             var tag = Text(stage, 14, Dragging ? Gold : Mint, Face);
             string head = Dragging ? "Enter  Drop" : "Space  Move     Enter  Click     Enter twice  Drag";
+            if (!Dragging && HoverPosition == Grid.Aim) head = "Space  Keep     Enter  Click     Enter twice  Drag";
             if (WaitingForEnter) head = "Enter again to drag";
             else if (Grid.CanRedo) head += "     " + Controls.RedoShortcut + "  Redo";
             else if (CanRecall) head += "     " + Controls.RedoShortcut + "  Last aim";
@@ -258,10 +283,22 @@ namespace Keycurse
             string escape = Dragging ? "     Esc  Release here" : "     Esc  Cancel";
             tail += "     Hold H  Peek     F1  Help" + escape;
             string actions = Dragging ? "     Grid or mouse  Move" : "     R  Right-click     F  Double-click";
-            var keys = Text(head + actions + "     Arrows  Nudge" + tail, 14, Soft, Face);
+            actions += "     Arrows  Nudge";
+            bool showSteps = HoverPosition == Grid.Aim || (Dragging && Grid.Nudged);
+            if (showSteps)
+                actions = "     Arrows  1 px     Shift + arrows  10 px     Ctrl + Shift + arrows  100 px";
+            var keys = Text(head + actions + tail, 14, Soft, Face);
+            if (Grid.Previewing)
+            {
+                head = "Release to choose     Another grid key clears the preview";
+                keys = Text(head + escape, 14, Soft, Face);
+            }
+            else if (showSteps && keys.Width + tag.Width + 80 > ActualWidth)
+                keys = Text(head + actions + escape, 13, Soft, Face);
             if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(head + tail, 13, Soft, Face);
             if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(head + escape, 12, Soft, Face);
-            if (keys.Width + tag.Width + 80 > ActualWidth) keys = Text(Dragging ? "Enter  Drop" : "Enter twice  Drag", 12, Soft, Face);
+            if (keys.Width + tag.Width + 80 > ActualWidth)
+                keys = Text(Grid.Previewing ? "Second key clears preview" : Dragging ? "Enter  Drop" : "Enter twice  Drag", 12, Soft, Face);
             double w = keys.Width + tag.Width + 66;
             double x = (ActualWidth - w) / 2;
             bool above = aim.Y > ActualHeight * 0.6;

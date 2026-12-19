@@ -1,8 +1,10 @@
 # Keycurse
 
-Keycurse lets you move, click and drag the Windows pointer from your keyboard. After cloning this repository, open PowerShell in the project folder and run `.\build.ps1` to create **Keycurse.exe**. Double-click it to open the practice window.
+Keycurse lets you move, click and drag the Windows pointer from your keyboard.
 
-Press **Ctrl + Alt + G** and release the keys. The mint crosshair starts right at your Windows pointer. Nudge it immediately with the **arrow keys**, or hold **Shift** with an arrow for ten pixels at a time. Release Shift and tap **Space** to move there.
+On Windows 10 or 11 with .NET Framework 4.8 or later, use the Windows ZIP shared with you or download it from the [latest release](https://github.com/justinadams102/keycurse/releases/latest). Right-click the ZIP, choose **Extract All**, then open **Keycurse.exe** to practice. The portable build is unsigned. To build your own copy, see [Build and test](#build-and-test).
+
+Press **Ctrl + Alt + G** and release the keys. The mint crosshair starts at your Windows pointer. **Arrow keys** move the actual pointer immediately so you can hover over items while the grid is open. Use **Shift + Arrow** for 10 pixels or **Ctrl + Shift + Arrow** for 100 pixels. Release the modifiers and tap **Space** to keep the position.
 
 For a longer jump, choose the cell containing your target. Each choice divides that cell into nine smaller ones.
 
@@ -14,6 +16,18 @@ Z   X   C          1   2   3
 
 Press **Space** to move there without clicking, **Enter** to move and click, or **Esc** to leave the pointer where it started.
 
+## Hover while aiming
+
+An arrow moves the pointer from the current aim, including after you choose a cell. Hold it to repeat. Nudges stop at the edge of the display. **Tab** switches displays. While the grid says **Live hover**, the app underneath receives mouse movement and physical clicks. The practice window still moves only its own crosshair.
+
+**Ctrl+Z** or **Backspace** reverses a run of live nudges. **Ctrl+Shift+Z** puts the pointer back at the adjusted position. Recalling a previous turn on a fresh grid stays aim-only. **Esc** returns the pointer to its starting position unless you moved the mouse yourself. During a drag, Esc releases in place.
+
+## Preview a cell or clear a choice
+
+Hold a grid letter or number-pad key to highlight its cell in mint. Release it to choose. **Press a different grid key while the first is still down to clear both choices.** The grid stays open at the same level. Your aim, pointer and undo history stay where they were.
+
+Try holding **Q** and pressing **E**. Release both in either order, then pick a new cell. To go two levels deep, tap and release **Q**, then tap **E**. In pair mode, holding **Q** highlights all nine labels beginning with Q.
+
 ## Learn it in a minute
 
 Double-click **Keycurse.exe**. The practice window simulates both actions locally. Follow the gold dot using one key at a time.
@@ -23,16 +37,18 @@ Double-click **Keycurse.exe**. The practice window simulates both actions locall
 3. Press **Ctrl + Alt + G** to try the real desktop. The guide hides. Use **Tab** if your target is on the other monitor.
 4. Pick a harmless destination. Type the letters over the target until the crosshair is close. Nudge with the arrows, then tap **Space**. Reopen the grid for each new destination.
 
-![Keycurse practice guide with nine letter keys and a gold target](docs/practice.png)
+![Keycurse practice grid with E held. Release E to select the upper right or press another grid key to clear the preview.](docs/practice.png)
 
 ## Drag and drop
 
 1. Press **Ctrl + Alt + G**. Aim at the item you want to pick up.
 2. **Tap Enter twice quickly**. The gold crosshair and **Left held** indicator mean the left mouse button is down. You can take your hands off Enter.
-3. The full grid reopens at that point. Use the grid keys, arrows, **Tab** or your mouse to move. Each adjustment moves the pointer immediately while holding the button down.
+3. The full grid reopens at that point. Hold a grid key to preview a destination. The item moves when you release that key. Arrows, **Tab** and your physical mouse still move it immediately.
 4. **Tap Enter once** to release at the current position. Recalling this turn restores only the drop location.
 
 For a single click, tap **Enter** once. Keycurse waits 300 ms for a second tap before clicking. **F** still performs a double-click.
+
+During a drag, pressing two grid keys together clears the preview and keeps the left button held. Release both keys and choose a new destination.
 
 **Esc** cancels a pending click. During a drag, **Esc** or the grid shortcut releases the button in place without saving the new aim. The receiving app may still complete the drop. Changes such as drawing or selecting text may already have taken effect.
 
@@ -55,16 +71,17 @@ Press **G** when the desktop grid opens to show 81 two-letter labels. If your de
 | Key | Effect |
 | --- | --- |
 | Ctrl + Alt + G | Open the grid on the pointer's monitor, or cancel an open grid |
-| Q W E / A S D / Z X C | Pick a cell in the top, middle or bottom row |
+| Q W E / A S D / Z X C | Hold to preview, release to select. Overlap two grid keys to clear both choices and keep aiming |
 | G | Switch between single letters and two-letter previews |
-| Arrows | Nudge the aim by 1 physical pixel. Hold an arrow to repeat |
-| Shift + arrows | Nudge by 10 pixels. Release Shift before finishing |
+| Arrows | Move the pointer by 1 physical pixel. Hold an arrow to repeat |
+| Shift + arrows | Move by 10 pixels |
+| Ctrl + Shift + arrows | Move by 100 pixels |
 | Ctrl+Z or Backspace | Undo the nudge or go back one subdivision |
 | Ctrl+Shift+Z | Redo one undone step, or restore the last completed aim on a fresh grid |
 | Home | Start over on this monitor |
 | Tab / Shift + Tab | Start on the next or previous display, ordered left to right |
 | Hold H | Hide labels, lines and hints temporarily to see behind them |
-| Space | Move only |
+| Space | Move to the aim or keep the current hover position |
 | Enter / R / F / M | Left click / right click / double click / middle click |
 | Enter twice, then Enter once | Hold the left button, then drop |
 | Esc | Cancel aiming, or release in place during a drag |
@@ -95,6 +112,7 @@ The portable executable uses Windows 10 or 11 and .NET Framework 4.8 or later. T
 | --- | --- |
 | `.\build.ps1` | Build `Keycurse.exe` with its icon and embedded guide |
 | `.\build.ps1 -Test` | Test geometry, keyboard controls, practice and rendering, then build |
+| `.\build\Tests.exe --hover` | After a test build, verify live nudges and hover events in a temporary window without clicking |
 | `.\build.ps1 -DesktopTest` | Also open a temporary test window, check each display and exercise real mouse actions |
 
 The desktop test needs an interactive Windows session. Leave the keyboard and mouse idle while it runs. It checks focus and target ownership before moving or pressing, exercises a drag with mouse capture in a blank test window and restores the pointer afterward if it is still over the test window. The normal tests run offscreen. Generated previews and test binaries go in `build/`.

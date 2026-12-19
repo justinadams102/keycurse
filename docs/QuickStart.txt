@@ -1,0 +1,45 @@
+Keycurse for Windows
+====================
+
+Move, click and drag with your keyboard on Windows 10 or 11.
+Requires .NET Framework 4.8 or later. This portable app is unsigned.
+
+Get started
+-----------
+1. Right-click the ZIP and choose Extract All. Open the extracted folder.
+2. Double-click Keycurse.exe. The practice window leaves your pointer alone.
+3. Tap E, then A, then Space to reach the first target.
+   Tap Z, then D, then Enter to practice a click.
+
+Try it on your desktop
+----------------------
+Press Ctrl+Alt+G and release it. If the guide shows a different shortcut,
+use that one. The crosshair starts at your pointer.
+
+    Q W E     Tap the key over your target to zoom into that area.
+    A S D     Hold a key to preview a cell. Release it to choose.
+    Z X C     Repeat until the crosshair is close to your target.
+
+Changed your mind? While holding a grid key, press a different grid key.
+Both choices clear and the grid stays open. Release both and try again.
+
+Arrows move the pointer immediately by 1 pixel. Hold Shift for 10 pixels
+or Ctrl+Shift for 100. Release the modifiers before your next command.
+
+Space                Move without clicking
+Enter                Left click
+Enter twice quickly  Start dragging. Aim again and press Enter once to drop.
+R / F                Right click / double-click
+Ctrl+Z or Backspace  Undo a step
+Ctrl+Shift+Z         Redo a step
+G                    Show two-key labels
+Tab                  Switch displays
+Esc                  Cancel the grid. During a drag, release in place.
+F1                   Return to practice and shortcuts
+
+To reuse your last aim without clicking, open the grid and press
+Ctrl+Shift+Z before choosing a cell or moving the pointer.
+
+Closing the guide leaves Keycurse in the system tray. Right-click its
+mint grid icon and choose Quit Keycurse to exit. Run Keycurse.exe again
+after restarting Windows. This copy leaves your startup settings unchanged.

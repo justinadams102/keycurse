@@ -56,6 +56,7 @@ namespace Keycurse
         public string Hint(string shortcut)
         {
             if (Complete) return "You got both targets. Try " + (shortcut ?? "Open desktop grid") + " on the desktop.";
+            if (Grid.Previewing) return "Release to choose. Press another grid key to clear the preview.";
             if (Aligned) return Step == 0 ? "On target! Press Space to move without clicking." :
                 "On target! Press Enter to practice a left click.";
             if (Grid.Nudged || !Grid.Area.Contains(Target.Value))
@@ -63,7 +64,7 @@ namespace Keycurse
             for (int i = 0; i < 9; i++)
             {
                 if (AimGrid.Cell(Grid.Area, i).Contains(Target.Value))
-                    return "Press " + AimGrid.Letters[i] + " to choose the " + Positions[i] + " cell with the gold dot.";
+                    return "Hold " + AimGrid.Letters[i] + " to preview the " + Positions[i] + " cell. Release to choose it.";
             }
             return "Press Home to reset the grid.";
         }
@@ -105,6 +106,13 @@ namespace Keycurse
                     }
             };
             window.PreviewKeyDown += KeyDown;
+            window.PreviewKeyUp += delegate(object sender, KeyEventArgs e)
+            {
+                if (!lesson.Grid.Release(e.Key == Key.System ? e.SystemKey : e.Key)) return;
+                e.Handled = true;
+                Refresh();
+            };
+            window.Deactivated += delegate { lesson.Grid.ResetKeys(); Refresh(); };
             window.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
             {
                 e.Cancel = true;
@@ -119,13 +127,13 @@ namespace Keycurse
             AddReference("Tab", "Switch display");
             AddReference("Arrows", "Nudge 1 px");
             AddReference("Shift + arrows", "Nudge 10 px");
+            AddReference("Ctrl + Shift + arrows", "Nudge 100 px");
             AddReference(Controls.UndoShortcut, "Undo");
             AddReference(Controls.RedoShortcut, "Redo");
             AddReference("Hold H", "Peek through");
             AddReference("Home", "Reset grid");
             AddReference("Esc", "Cancel");
             AddReference("G", "Toggle key pairs");
-            AddReference("F1", "Open this guide");
             Find<TextBlock>("RecallHint").Text = "Press " + Controls.RedoShortcut + " first on a new grid to restore your last aim.";
             Refresh();
         }
@@ -167,11 +175,12 @@ namespace Keycurse
         {
             if (e.Key == Key.Escape) { e.Handled = true; window.Hide(); return; }
             if (Keyboard.FocusedElement is Button && (e.Key == Key.Space || e.Key == Key.Enter)) return;
-            if (Controls.Navigate(lesson.Grid, e.Key, Keyboard.Modifiers, e.IsRepeat))
+            var result = Controls.Navigate(lesson.Grid, e.Key, Keyboard.Modifiers, e.IsRepeat);
+            if (result != Navigation.Ignored)
                 preview.Focus();
             else if (Keyboard.Modifiers == ModifierKeys.None && Controls.ActionFor(e.Key) != PointerAction.None)
             {
-                if (!e.IsRepeat) lesson.TryAction(Controls.ActionFor(e.Key));
+                if (!e.IsRepeat && !lesson.Grid.Previewing) lesson.TryAction(Controls.ActionFor(e.Key));
             }
             else return;
             Refresh();

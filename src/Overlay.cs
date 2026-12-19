@@ -188,10 +188,50 @@ namespace Keycurse
                 Position(lastTurn.CopyPath());
                 return true;
             }
-            if (!Controls.Navigate(surface.Grid, key, modifiers, repeated)) return false;
+            Pixel before = surface.Grid.Aim;
+            bool wasNudged = surface.Grid.Nudged;
+            Navigation result = Controls.Navigate(surface.Grid, key, modifiers, repeated);
+            if (result == Navigation.Ignored) return false;
+            if (result == Navigation.Preview)
+            {
+                // Starting or clearing a preview doesn't consume last-turn recall.
+                // Drag shortcuts have MOD_NOREPEAT and send no individual key-ups.
+                if (surface.Dragging && !surface.Grid.Previewing) surface.Grid.ResetKeys();
+                surface.InvalidateVisual();
+                return true;
+            }
             surface.CanRecall = false;
+            // Undo and redo follow a live adjustment. Recalling a saved path
+            // stays aim-only until the user actually presses an arrow.
+            bool changedNudge = surface.HoverPosition.HasValue && before != surface.Grid.Aim &&
+                (wasNudged || surface.Grid.Nudged);
+            if (!surface.Dragging && (Controls.IsArrow(key) || changedNudge)) Hover();
             surface.InvalidateVisual();
             return true;
+        }
+
+        private void Hover()
+        {
+            // Keep keyboard focus here but let the underlying window receive
+            // mouse movement, including when its target is under the crosshair.
+            if (!surface.HoverPosition.HasValue && !Native.ClickThrough(hwnd, true))
+            {
+                Cancel(true);
+                notify("Windows couldn't pass pointer movement through the grid.");
+                return;
+            }
+            surface.HoverPosition = surface.Grid.Aim;
+            string error = perform(PointerAction.Move, surface.Grid.Aim);
+            if (error != null) { CloseGrid(true, false); notify(error); }
+        }
+
+        private void ReleaseChoice(Key key)
+        {
+            Pixel before = surface.Grid.Aim;
+            if (!surface.Grid.Release(key)) return;
+            surface.CanRecall = false;
+            surface.InvalidateVisual();
+            if (leftHeld) MoveDrag(before);
         }
 
         protected override void OnPreviewKeyUp(KeyEventArgs e)
@@ -201,6 +241,7 @@ namespace Keycurse
             if (e.Key == Key.H) { surface.Peek = false; surface.InvalidateVisual(); }
             // Finish on release so holding Enter cannot type into the destination.
             Key released = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (pending != Key.Escape && pending != Key.F1) ReleaseChoice(released);
             if (pending == Key.None || released != pending) return;
             if (pending == Key.Escape) { Cancel(true); return; }
             if (pending == Key.F1)
@@ -213,7 +254,8 @@ namespace Keycurse
             secondEnter = false;
             Key key = pending;
             pending = Key.None;
-            if (Keyboard.Modifiers != ModifierKeys.None || Native.GetForegroundWindow() != hwnd) return;
+            if (surface.Grid.Previewing || Keyboard.Modifiers != ModifierKeys.None ||
+                Native.GetForegroundWindow() != hwnd) return;
             if (key == Key.Enter)
             {
                 if (drag) BeginDrag();
@@ -237,8 +279,11 @@ namespace Keycurse
 
         private void Finish(PointerAction action)
         {
-            Cancel(true);
-            string error = perform(action, surface.Grid.Aim);
+            Pixel cursor;
+            bool alreadyThere = action == PointerAction.Move && surface.HoverPosition == surface.Grid.Aim &&
+                Native.GetCursorPos(out cursor) && cursor == surface.Grid.Aim;
+            CloseGrid(true, false);
+            string error = alreadyThere ? null : perform(action, surface.Grid.Aim);
             if (error != null) notify(error);
             else RememberAim();
         }
@@ -255,6 +300,7 @@ namespace Keycurse
             if (error != null) { notify(error); return; }
             openingCursor = surface.Grid.Aim;
             surface.Dragging = true;
+            surface.HoverPosition = null;
             surface.CanRecall = false;
             surface.Peek = false;
             // Keep the grid visible, but give the target the mouse and focus.
@@ -277,6 +323,9 @@ namespace Keycurse
         {
             if (pending != Key.None) return;
             if (!UpdateDrag()) return;
+            // A fast tap may finish between timer ticks, before the next key.
+            CheckReleasedChoice();
+            if (!leftHeld) return;
             if (key == Key.Enter || key == Key.Escape || key == Key.F1)
             {
                 // Keep the temporary shortcuts until key-up so a held Enter
@@ -286,14 +335,27 @@ namespace Keycurse
                 return;
             }
             Pixel before = surface.Grid.Aim;
-            if (!Navigate(key, modifiers, false) || !leftHeld || before == surface.Grid.Aim) return;
+            if (Navigate(key, modifiers, false) && leftHeld) MoveDrag(before);
+        }
+
+        private void MoveDrag(Pixel before)
+        {
+            if (before == surface.Grid.Aim) return;
             string error = perform(PointerAction.Move, surface.Grid.Aim);
             if (error != null) { Cancel(false); notify(error); }
         }
 
+        private void CheckReleasedChoice()
+        {
+            Key key = surface.Grid.PreviewKey;
+            if (key != Key.None && !DragKeys.IsDown(key)) ReleaseChoice(key);
+        }
+
         private void CheckDrag()
         {
-            if (leftHeld && UpdateDrag()) FinishDragKey();
+            if (!leftHeld || !UpdateDrag()) return;
+            if (pending == Key.None) CheckReleasedChoice();
+            else FinishDragKey();
         }
 
         private bool UpdateDrag()
@@ -347,13 +409,25 @@ namespace Keycurse
 
         public void Cancel(bool restore)
         {
+            // Only reverse movement we still own. Switching apps, physical
+            // mouse movement and releasing a drag must not warp the pointer.
+            Pixel cursor;
+            bool returnPointer = active && restore && surface.HoverPosition.HasValue &&
+                surface.HoverPosition != openingCursor && Native.GetForegroundWindow() == hwnd &&
+                Native.GetCursorPos(out cursor) && cursor == surface.HoverPosition;
             CloseGrid(restore, false);
+            if (returnPointer)
+            {
+                string error = perform(PointerAction.Move, openingCursor);
+                if (error != null) notify(error);
+            }
         }
 
         private void CloseGrid(bool restore, bool saveDrop)
         {
             if (!active) return;
             active = false;
+            surface.Grid.ResetKeys();
             StopClick();
             secondEnter = false;
             pending = Key.None;
@@ -372,11 +446,12 @@ namespace Keycurse
             finally
             {
                 Hide();
-                if (surface.Dragging)
+                if (surface.Dragging || surface.HoverPosition.HasValue)
                 {
-                    dragKeys.Unregister();
+                    if (surface.Dragging) dragKeys.Unregister();
                     Native.ClickThrough(hwnd, false);
                     surface.Dragging = false;
+                    surface.HoverPosition = null;
                 }
                 if (restore && previous != IntPtr.Zero) Native.SetForegroundWindow(previous);
             }

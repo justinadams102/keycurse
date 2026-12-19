@@ -97,7 +97,7 @@
             </Border>
             <Border Height="1" Background="#2C394A" Margin="0,14,0,9"/>
             <DockPanel LastChildFill="False">
-                <TextBlock Text="Close this window to keep Keycurse running in the system tray."
+                <TextBlock Text="Closing this guide keeps Keycurse in the tray. Press F1 on the grid to reopen it."
                            VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource Subtle}"/>
                 <Button Name="Quit" Content="Quit Keycurse" DockPanel.Dock="Right" Margin="0,0,-9,0" FontSize="13"/>
             </DockPanel>

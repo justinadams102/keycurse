@@ -37,7 +37,7 @@ namespace Keycurse
         private static extern uint SendInput(uint count, MouseInput[] inputs, int size);
 
         // A layered WPF window with WS_EX_TRANSPARENT lets the application
-        // underneath receive the press and retain capture for the entire drag.
+        // underneath receive mouse movement and keep capture during a drag.
         public static bool ClickThrough(IntPtr hwnd, bool enabled)
         {
             const int extendedStyle = -20, transparent = 0x20;

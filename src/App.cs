@@ -9,7 +9,7 @@ using Forms = System.Windows.Forms;
 [assembly: AssemblyTitle("Keycurse")]
 [assembly: AssemblyProduct("Keycurse")]
 [assembly: AssemblyDescription("Keyboard pointer for Windows")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace Keycurse

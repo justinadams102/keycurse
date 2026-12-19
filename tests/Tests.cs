@@ -67,9 +67,10 @@ namespace Keycurse
                 Check(Controls.CellIndex(Key.NumPad0 + ("789456123"[i] - '0')) == i, "Numpad");
             }
             Controls.Navigate(grid, Key.E, ModifierKeys.None, false);
-            Check(grid.Aim == new Pixel(3200, 266), "Top right");
+            Check(grid.PreviewCell == 2 && grid.Depth == 0, "E must only preview on press");
             Controls.Navigate(grid, Key.E, ModifierKeys.None, true);
-            Check(grid.Depth == 1, "Repeated letter");
+            Check(grid.Depth == 0 && grid.Release(Key.E) && grid.Depth == 1, "Repeated letter");
+            Check(grid.Aim == new Pixel(3200, 266), "Top right");
             Controls.Navigate(grid, Key.Right, ModifierKeys.Shift, true);
             Controls.Navigate(grid, Key.Down, ModifierKeys.None, false);
             Check(grid.Aim == new Pixel(3210, 267), "Nudge sizes");
@@ -92,6 +93,94 @@ namespace Keycurse
             lesson.TryAction(PointerAction.Click);
             Check(lesson.Complete, "Second target");
             Console.WriteLine("PASS  Keyboard layout, key repeat, precision movement, both practice targets");
+        }
+
+        private static void TestNudges()
+        {
+            var screen = new Box(-1080, -80, 1080, 1920);
+            var start = new Pixel(-525, 500);
+            const ModifierKeys fast = ModifierKeys.Control | ModifierKeys.Shift;
+            foreach (var key in new[] { Key.Left, Key.Right, Key.Up, Key.Down })
+            {
+                int x = key == Key.Left ? -1 : key == Key.Right ? 1 : 0;
+                int y = key == Key.Up ? -1 : key == Key.Down ? 1 : 0;
+                var grid = new AimGrid(screen, start);
+                Controls.Navigate(grid, key, ModifierKeys.None, false);
+                Controls.Navigate(grid, key, ModifierKeys.Shift, false);
+                Controls.Navigate(grid, key, fast, false);
+                Controls.Navigate(grid, key, fast, true);
+                var expected = new Pixel(start.X + 211 * x, start.Y + 211 * y);
+                Check(grid.Aim == expected && grid.Nudged, "Incorrect nudge size for " + key);
+                Check(Controls.Navigate(grid, key, ModifierKeys.Control, false) == Navigation.Ignored &&
+                    Controls.Navigate(grid, key, fast | ModifierKeys.Alt, false) == Navigation.Ignored && grid.Aim == expected,
+                    "Unsupported modifiers moved the pointer");
+                grid.Undo();
+                Check(grid.Aim == start && !grid.Nudged, "Mixed nudges should undo together");
+                grid.Redo();
+                Check(grid.Aim == expected, "Redo must restore the full nudge");
+                for (int i = 0; i < 20; i++) Controls.Navigate(grid, key, fast, true);
+                Check(grid.Aim.X == (x < 0 ? screen.Left : x > 0 ? screen.Right - 1 : start.X) &&
+                    grid.Aim.Y == (y < 0 ? screen.Top : y > 0 ? screen.Bottom - 1 : start.Y),
+                    "100 px steps must stop at the display edge");
+                Check(Controls.Navigate(grid, Key.Home, fast, false) == Navigation.Ignored &&
+                    Controls.Navigate(grid, Key.A, fast, false) == Navigation.Ignored, "Fast nudge modifiers leaked to other keys");
+            }
+            Console.WriteLine("PASS  1, 10 and 100 px nudges in all directions, repeat, edges and grouped history");
+        }
+
+        private static void TestChoices()
+        {
+            var bounds = new Box(-1080, 0, 1080, 1920);
+            var start = new Pixel(-887, 311);
+            var keys = Enum.GetValues(typeof(Key)).Cast<Key>().Where(k => Controls.CellIndex(k) >= 0).Distinct().ToArray();
+            Check(keys.Length == 18, "Expected nine letters and nine number-pad keys");
+            foreach (var first in keys)
+            foreach (var second in keys.Where(k => k != first))
+            foreach (bool reverse in new[] { false, true })
+            {
+                var grid = new AimGrid(bounds, start);
+                grid.Select(1);
+                grid.Nudge(3, 1);
+                var initialAim = grid.Aim;
+                var initialArea = grid.Area;
+                grid.Select(5);
+                grid.Undo();
+                Check(Controls.Navigate(grid, first, ModifierKeys.None, false) == Navigation.Preview &&
+                    grid.PreviewCell == Controls.CellIndex(first), "First key should preview its cell");
+                Controls.Navigate(grid, first, ModifierKeys.None, true);
+                Check(grid.Previewing && !grid.Release(Key.H) && grid.Aim == initialAim && grid.CanRedo &&
+                    !grid.CopyPath().Previewing, "Repeat, unrelated release or copy changed the preview");
+                Check(Controls.Navigate(grid, second, ModifierKeys.None, false) == Navigation.Preview &&
+                    !grid.Previewing, "Second key must only clear the preview, including a numpad alias");
+                var early = reverse ? second : first;
+                var late = reverse ? first : second;
+                Controls.Navigate(grid, early, ModifierKeys.None, true);
+                Check(!grid.Release(early), "First release made a decision");
+                Controls.Navigate(grid, late, ModifierKeys.None, false);
+                Check(!grid.Previewing && !grid.Release(late) && grid.Aim == initialAim && grid.Area == initialArea &&
+                    grid.Nudged && grid.Depth == 1 && grid.CanRedo, "Overlap changed the aim, level or history");
+                grid.Redo();
+                Check(grid.Area == AimGrid.Cell(initialArea, 5), "Overlap lost an undone step");
+                grid.Undo();
+                Controls.Navigate(grid, first, ModifierKeys.None, false);
+                Check(grid.Release(first), "First independent tap failed");
+                Controls.Navigate(grid, second, ModifierKeys.None, false);
+                Check(grid.Release(second) && grid.Area == AimGrid.Cell(AimGrid.Cell(initialArea,
+                    Controls.CellIndex(first)), Controls.CellIndex(second)), "Separate taps should still drill down");
+            }
+            var test = new AimGrid(bounds, start);
+            Controls.Navigate(test, Key.E, ModifierKeys.Shift, false);
+            Check(Controls.Navigate(test, Key.E, ModifierKeys.None, false) == Navigation.Preview &&
+                test.Release(Key.E) && test.Depth == 1, "Same key should only select once");
+            Controls.Navigate(test, Key.Q, ModifierKeys.None, false);
+            Check(Controls.Navigate(test, Key.Z, Controls.UndoModifiers, false) == Navigation.Handled &&
+                !test.Release(Key.Z) && !test.Release(Key.Q) && test.Depth == 0, "Undo should clear a preview");
+            Controls.Navigate(test, Key.Z, Controls.RedoModifiers, false);
+            Check(!test.Release(Key.Z) && test.Depth == 1, "Redo must never preview Z");
+            Controls.Navigate(test, Key.C, ModifierKeys.None, false);
+            Controls.Navigate(test, Key.Home, ModifierKeys.None, false);
+            Check(!test.Release(Key.C) && test.Aim == start, "Reset left a pending choice");
+            Console.WriteLine("PASS  612 overlapping key sequences leave aim, depth and history intact, ready for the next tap");
         }
 
         private static void TestRedo()
@@ -161,10 +250,11 @@ namespace Keycurse
             grid.Reset();
             Check(grid.Aim == start && !grid.CanRedo, "Home should reset to the original pointer");
             Controls.Navigate(grid, Key.Z, ModifierKeys.None, false);
+            grid.Release(Key.Z);
             Check(grid.Area == AimGrid.Cell(bounds, 6), "Bare Z should still choose bottom left");
             grid.Undo();
             Check(grid.Aim == start && !grid.Nudged, "Undo cell should restore the initial aim");
-            Check(!Controls.Navigate(grid, Key.Y, ModifierKeys.None, false), "Y should not redo");
+            Check(Controls.Navigate(grid, Key.Y, ModifierKeys.None, false) == Navigation.Ignored, "Y should not redo");
             grid.Select(4);
             Check(grid.Aim == AimGrid.Center(bounds), "S should still pick the center");
             var edge = new AimGrid(bounds, bounds.Location);
@@ -181,8 +271,10 @@ namespace Keycurse
             const ModifierKeys redo = ctrl | ModifierKeys.Shift;
             var grid = new AimGrid(new Box(0, 0, 3840, 1600), new Pixel(50, 200));
             Controls.Navigate(grid, Key.E, ModifierKeys.None, false);
+            grid.Release(Key.E);
             Box first = grid.Area;
             Controls.Navigate(grid, Key.A, ModifierKeys.None, false);
+            grid.Release(Key.A);
             Box second = grid.Area;
             Controls.Navigate(grid, Key.Right, ModifierKeys.Shift, false);
             Pixel aim = grid.Aim;
@@ -199,9 +291,10 @@ namespace Keycurse
             Controls.Navigate(grid, Key.Z, ctrl, false);
             Controls.Navigate(grid, Key.Back, ModifierKeys.None, false);
             Check(grid.Area == first, "Backspace and Ctrl+Z should share history");
-            Check(!Controls.Navigate(grid, Key.Back, ctrl, false) && grid.Area == first,
+            Check(Controls.Navigate(grid, Key.Back, ctrl, false) == Navigation.Ignored && grid.Area == first,
                 "Modified Backspace should not undo another step");
             Controls.Navigate(grid, Key.Z, ModifierKeys.None, false);
+            grid.Release(Key.Z);
             Check(!grid.CanRedo && grid.Area == AimGrid.Cell(first, 6), "Plain Z must start a new branch");
             Console.WriteLine("PASS  Ctrl+Z, Backspace and Ctrl+Shift+Z share one history, one action per press");
         }
@@ -255,7 +348,22 @@ namespace Keycurse
             content.Measure(new Size(772, double.PositiveInfinity));
             Render(content, "practice", 772, (int)Math.Ceiling(content.DesiredSize.Height));
             var view = (GridSurface)((System.Windows.Controls.Border)guide.Window.FindName("Preview")).Child;
-            view.Grid.Select(2);
+            // Send routed events only to the hidden lesson, with no system input.
+            var hwnd = new WindowInteropHelper(guide.Window).EnsureHandle();
+            var source = HwndSource.FromHwnd(hwnd);
+            Action<Key, RoutedEvent> send = (key, kind) => guide.Window.RaiseEvent(
+                new KeyEventArgs(Keyboard.PrimaryDevice, source, Environment.TickCount, key) { RoutedEvent = kind });
+            send(Key.E, Keyboard.PreviewKeyDownEvent);
+            Check(view.Grid.PreviewCell == 2 && view.Grid.Depth == 0, "Practice should preview E");
+            Render(content, "preview", 772, (int)Math.Ceiling(content.DesiredSize.Height));
+            send(Key.Q, Keyboard.PreviewKeyDownEvent);
+            Check(!view.Grid.Previewing, "Practice should clear the preview before either key is released");
+            send(Key.Q, Keyboard.PreviewKeyUpEvent);
+            send(Key.E, Keyboard.PreviewKeyUpEvent);
+            Check(view.Grid.Depth == 0, "Overlapping keys selected a practice cell");
+            send(Key.E, Keyboard.PreviewKeyDownEvent);
+            send(Key.E, Keyboard.PreviewKeyUpEvent);
+            Check(view.Grid.Area == AimGrid.Cell(view.Grid.Bounds, 2), "Single tap in practice");
             view.InvalidateVisual();
             Render(view, "practice-next", 716, 252);
             var surface = new GridSurface { Grid = new AimGrid(new Box(0, 0, 1440, 810), new Pixel(655, 757)),
@@ -264,6 +372,10 @@ namespace Keycurse
             surface.Pairs = true;
             surface.InvalidateVisual();
             Render(surface, "pairs", 1440, 810);
+            surface.Grid.Preview(Key.NumPad9);
+            surface.InvalidateVisual();
+            Render(surface, "pair-choices", 1440, 810);
+            surface.Grid.ResetKeys();
             surface.CanRecall = false;
             surface.Dragging = true;
             surface.InvalidateVisual();
@@ -277,6 +389,15 @@ namespace Keycurse
             surface.Grid.Select(3);
             surface.InvalidateVisual();
             Render(surface, "precision", 1440, 810);
+            surface.Grid.Select(1);
+            surface.Grid.Nudge(1, 0);
+            surface.HoverPosition = surface.Grid.Aim;
+            surface.InvalidateVisual();
+            Render(surface, "hover", 1440, 810);
+            surface.HoverPosition = null;
+            surface.Grid.Preview(Key.D);
+            surface.InvalidateVisual();
+            Render(surface, "small-choices", 1440, 810);
             Render(new GridSurface { Grid = new AimGrid(new Box(0, 0, 427, 178)), Pairs = true }, "compact-pairs", 427, 178);
             Render(new GridSurface { Grid = new AimGrid(new Box(0, 0, 360, 640)), Pairs = true }, "portrait-pairs", 360, 640);
             Console.WriteLine("PASS  Loaded and rendered the guide and overlay at three depths");
@@ -292,6 +413,8 @@ namespace Keycurse
                 {
                     TestGeometry();
                     TestKeys();
+                    TestNudges();
+                    TestChoices();
                     TestRedo();
                     TestOpeningCursor();
                     TestUndoShortcuts();
@@ -301,7 +424,7 @@ namespace Keycurse
                     TestPairLabels(new Box(0, 0, 3840, 1600), 1, 1.5);
                     Console.WriteLine("PASS  Key pairs at every fitting depth, scaled layouts, fallback and undo");
                     RenderViews();
-                    if (args.Contains("--desktop")) Desktop();
+                    if (args.Contains("--desktop") || args.Contains("--hover")) Desktop(args.Contains("--hover"));
                 }
                 return 0;
             }
